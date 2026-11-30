@@ -8,7 +8,7 @@ from typing import Dict, List, Optional, Sequence, Tuple, Union, overload
 import torch
 
 from . import chat_template
-from .chat_template import Conversation
+from .chat_template import DEFAULT_CHAT_TEMPLATE, ChatTemplate, Conversation
 
 
 class BaseTokenizer(abc.ABC):
@@ -20,15 +20,18 @@ class BaseTokenizer(abc.ABC):
     loss mask, and the bytes-per-token table used by the bits-per-byte metric) is implemented here, so every
     tokenizer behaves the same way.
 
-    Every tokenizer guarantees that the BOS token and all :data:`CHAT_SPECIAL_TOKENS` exist in its vocabulary;
-    adapters add the missing ones after the trained vocabulary, which is why :attr:`vocab_size` can be larger
-    than the vocabulary of the wrapped tokenizer.
+    Every tokenizer guarantees that the BOS token and the markers of its :attr:`chat_template` exist in its
+    vocabulary; adapters add the missing ones after the trained vocabulary, which is why :attr:`vocab_size` can be
+    larger than the vocabulary of the wrapped tokenizer.
+
+    :param chat_template: Markers of the conversation turns. ``None`` for :data:`DEFAULT_CHAT_TEMPLATE`.
     """
 
     TOKENIZER_NAME = "BaseTokenizer"
 
-    def __init__(self) -> None:
+    def __init__(self, chat_template: Optional[ChatTemplate] = None) -> None:
         self._token_bytes: Optional[torch.Tensor] = None
+        self.chat_template: ChatTemplate = DEFAULT_CHAT_TEMPLATE if chat_template is None else chat_template
 
     # ------------------------------------------------------------------ primitives to implement
 

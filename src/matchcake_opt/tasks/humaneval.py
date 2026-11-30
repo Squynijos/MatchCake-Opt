@@ -6,8 +6,8 @@ Ported from ``tasks/humaneval.py`` of nanochat (https://github.com/karpathy/nano
 Copyright (c) 2025 Andrej Karpathy (full notice in :mod:`matchcake_opt.tasks.common`).
 
 The completion is checked by **running** it with its tests. Running model-written code needs the sandboxed
-executor of the chat-eval feature (PR 7, ``matchcake_opt.generation.execution.execute_code``, a port of nanochat's
-``execution.py``). Until it exists, :meth:`HumanEval.evaluate` needs an explicit ``executor``.
+executor of the chat-eval feature (PR 7, ``matchcake_opt.generation.code_sandbox.execute_code``, a port of nanochat's
+``code_sandbox.py``). Until it exists, :meth:`HumanEval.evaluate` needs an explicit ``executor``.
 """
 
 import importlib
@@ -21,7 +21,7 @@ CodeExecutor = Callable[[str], Any]
 """Runs a Python program and returns its outcome: an object with a ``success`` attribute (nanochat's
 ``ExecutionResult``) or a bool."""
 
-DEFAULT_EXECUTOR_MODULE = "matchcake_opt.generation.execution"
+DEFAULT_EXECUTOR_MODULE = "matchcake_opt.generation.code_sandbox"
 """Module expected to provide ``execute_code(program) -> ExecutionResult`` (added by PR 7)."""
 
 

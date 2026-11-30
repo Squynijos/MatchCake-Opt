@@ -301,7 +301,7 @@ class TestRunChatEval:
 
     def test_humaneval_off_linux(self, fake_hub, tokenizer, monkeypatch):
         monkeypatch.setattr(chat_eval_module, "is_supported_platform", lambda: False)
-        monkeypatch.setattr("matchcake_opt.generation.execution.is_supported_platform", lambda platform=None: False)
+        monkeypatch.setattr("matchcake_opt.generation.code_sandbox.is_supported_platform", lambda platform=None: False)
         model = scripted_model(tokenizer, fallback=tokenizer.encode("A")[0])
         with pytest.raises(UnsupportedPlatformError):
             run_chat_eval(model, tokenizer, "HumanEval", max_new_tokens=2)

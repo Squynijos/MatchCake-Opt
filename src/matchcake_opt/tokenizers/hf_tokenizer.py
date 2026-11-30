@@ -6,7 +6,7 @@ from typing import Dict, List, Optional, Sequence, Union
 from tokenizers import AddedToken, Tokenizer, decoders
 
 from .base_tokenizer import BaseTokenizer
-from .chat_template import BOS_TOKEN, CHAT_SPECIAL_TOKENS
+from .chat_template import BOS_TOKEN, ChatTemplate
 
 _BYTE_FALLBACK_TOKEN = re.compile(r"^<0x([0-9A-Fa-f]{2})>$")
 
@@ -32,7 +32,7 @@ class HFTokenizer(BaseTokenizer):
     Tokenizer backed by a Hugging Face `tokenizers <https://github.com/huggingface/tokenizers>`_ tokenizer.
 
     Loads a ``tokenizer.json`` from a local file or directory, or from the Hugging Face Hub by repository id.
-    The chat special tokens and the BOS token are added after the original vocabulary when missing.
+    The BOS token and the markers of the chat template are added after the original vocabulary when missing.
 
     Example config::
 
@@ -52,6 +52,7 @@ class HFTokenizer(BaseTokenizer):
         tokenizer: Optional[Tokenizer] = None,
         revision: str = "main",
         bos_token: Optional[str] = None,
+        chat_template: Optional[ChatTemplate] = None,
     ):
         """
         :param name_or_path: Path to a ``tokenizer.json`` file, to a directory containing one, or a Hub repository
@@ -60,8 +61,9 @@ class HFTokenizer(BaseTokenizer):
         :param revision: Hub revision, when loading from the Hub.
         :param bos_token: Special token that starts every document. Defaults to the first of
             :attr:`BOS_CANDIDATES` that is a special token of the tokenizer, else ``<|bos|>`` (added).
+        :param chat_template: Markers of the conversation turns (default: nanochat-style markers).
         """
-        super().__init__()
+        super().__init__(chat_template=chat_template)
         if tokenizer is None:
             if name_or_path is None:
                 raise ValueError("Either `name_or_path` or `tokenizer` must be given.")
@@ -75,7 +77,7 @@ class HFTokenizer(BaseTokenizer):
             bos_token = next((token for token in self.BOS_CANDIDATES if token in existing), BOS_TOKEN)
         self._bos_token = bos_token
         existing = self._read_special_tokens()
-        missing = [t for t in dict.fromkeys([bos_token, *CHAT_SPECIAL_TOKENS]) if t not in existing]
+        missing = [t for t in dict.fromkeys([bos_token, *self.chat_template.special_tokens]) if t not in existing]
         if missing:
             self.tokenizer.add_special_tokens([AddedToken(t, special=True, normalized=False) for t in missing])
 

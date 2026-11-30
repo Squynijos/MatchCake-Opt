@@ -9,8 +9,8 @@ This PR adds nanochat's chat tasks, an `SFTDataModule` that renders conversation
 them best-fit with masked targets, and the pretrain -> SFT flow from the command line:
 
 ```bash
-matchcake-opt fit --config runs/pretrain_example.yaml
-matchcake-opt fit --config runs/sft_example.yaml --model.init_args.init_from path/to/pretrain/last.ckpt
+matchcake-opt-llm fit --config runs/pretrain_example.yaml
+matchcake-opt-llm fit --config runs/sft_example.yaml --model.init_args.init_from path/to/pretrain/last.ckpt
 ```
 
 ## Files
@@ -25,13 +25,13 @@ matchcake-opt fit --config runs/sft_example.yaml --model.init_args.init_from pat
 | `src/matchcake_opt/datamodules/pretrain_datamodule.py` | + `PackedBatchDataModule` (shared base: setup, dataloaders, grad accumulation, resume state); `PretrainDataModule` derives from it (behaviour unchanged). |
 | `src/matchcake_opt/datamodules/sft_datamodule.py` | `SFTDataModule`, `as_task`. |
 | `src/matchcake_opt/modules/language_model.py` | `init_from` is no longer saved in the checkpoint hyperparameters (see "init_from"). |
-| `src/matchcake_opt/cli.py` | `_parse_ckpt_path` sets `init_from: null` when rebuilding a model from `--ckpt_path`. |
+| `src/matchcake_opt/tr_pipeline/llm_cli.py` | `_parse_ckpt_path` sets `init_from: null` when rebuilding a model from `--ckpt_path`. |
 | `runs/sft_example.yaml` | nanochat's SFT mixture (SmolTalk + 3 x MMLU + 4 x GSM8K), `seq_len: 256`. |
 | `runs/sft_smoke_cpu.yaml`, `runs/data/smoke_conversations.jsonl` | Tiny CPU SFT run (8 local conversations, `seq_len: 32`, 4 steps) following `runs/smoke_cpu.yaml`. |
 | `tests/test_tasks/` | Offline task tests; `conftest.py` replaces `datasets.load_dataset` with tiny in-memory datasets. |
 | `tests/test_datasets/test_text/test_sft_packing.py` | SFT packing: token-for-token comparison with nanochat's loader, masks, padding, sharding, resume, workers. |
 | `tests/test_datamodules/test_sft_datamodule.py` | Datamodule unit tests + `Trainer.fit` / resume with `LanguageModel`. |
-| `tests/test_cli/test_sft_cli.py` | End-to-end CPU test: smoke pretraining -> SFT from its checkpoint -> validate / resume. |
+| `tests/test_tr_pipeline/test_llm_cli_sft.py` | End-to-end CPU test: smoke pretraining -> SFT from its checkpoint -> validate / resume. |
 
 No new dependency (`datasets` came with PR 2).
 
@@ -121,16 +121,16 @@ once per node), `setup()` builds the streams.
 
 ```bash
 # 1. pretrain
-matchcake-opt fit --config runs/pretrain_example.yaml
+matchcake-opt-llm fit --config runs/pretrain_example.yaml
 # 2. SFT from the pretraining checkpoint (backbone weights only; optimizer, scheduler, steps start fresh)
-matchcake-opt fit --config runs/sft_example.yaml --model.init_args.init_from runs/outputs/pretrain_example/lightning_logs/version_0/checkpoints/last.ckpt
+matchcake-opt-llm fit --config runs/sft_example.yaml --model.init_args.init_from runs/outputs/pretrain_example/lightning_logs/version_0/checkpoints/last.ckpt
 # resume / evaluate the SFT run (init_from is not needed any more)
-matchcake-opt fit --config runs/sft_example.yaml --ckpt_path path/to/sft/last.ckpt
-matchcake-opt validate --config runs/sft_example.yaml --ckpt_path path/to/sft/last.ckpt
+matchcake-opt-llm fit --config runs/sft_example.yaml --ckpt_path path/to/sft/last.ckpt
+matchcake-opt-llm validate --config runs/sft_example.yaml --ckpt_path path/to/sft/last.ckpt
 
 # tiny CPU version (from the repository root; offline with the byte tokenizer used by the tests)
-matchcake-opt fit --config runs/smoke_cpu.yaml --tokenizer tests.tiny_lm.ByteTokenizer
-matchcake-opt fit --config runs/sft_smoke_cpu.yaml --tokenizer tests.tiny_lm.ByteTokenizer \
+matchcake-opt-llm fit --config runs/smoke_cpu.yaml --tokenizer tests.tiny_lm.ByteTokenizer
+matchcake-opt-llm fit --config runs/sft_smoke_cpu.yaml --tokenizer tests.tiny_lm.ByteTokenizer \
     --model.init_args.init_from runs/outputs/smoke_cpu/lightning_logs/version_0/checkpoints/last.ckpt
 ```
 
@@ -173,7 +173,7 @@ stage-to-stage flow robust:
   CLI checkpoint of the SFT run carried the pretraining path, so `LanguageModel.load_from_checkpoint(sft.ckpt)`,
   `validate/test --ckpt_path` and resuming re-read the pretraining file (and failed if it had moved) before loading
   the SFT weights over it.
-- `MatchCakeOptCLI._parse_ckpt_path` sets `init_from: null` when it rebuilds the model from `--ckpt_path`: the
+- `LLMPipelineCLI._parse_ckpt_path` sets `init_from: null` when it rebuilds the model from `--ckpt_path`: the
   checkpoint already holds the weights.
 
 Both are covered by `test_sft_checkpoint_does_not_need_the_pretraining_checkpoint` (the pretraining checkpoint is
@@ -237,20 +237,20 @@ moved away, then `load_from_checkpoint`, `validate` and a resumed `fit` run from
   *sampling* (nanochat's `Engine` tool-use state machine, `generation/tools.py` in the plan) is the runner's job.
 - **HumanEval**: `evaluate` builds the program (`HumanEval.build_program`) and calls `executor(program)`; the result
   can be a bool or have `.success` (nanochat's `ExecutionResult`). With `executor=None` it imports
-  `matchcake_opt.generation.execution.execute_code` (the PR 7 sandbox, port of `execution.py`) and raises
+  `matchcake_opt.generation.code_sandbox.execute_code` (the PR 7 sandbox, port of `execution.py`) and raises
   `NotImplementedError` with a pointer while that module does not exist. PR 7 only needs to add that module.
 - **Prompts**: `tokenizer.render_for_completion(conversation, max_tokens=...)` (PR 1) truncates long prompts from the
   left (Q7); the runner can count truncations by comparing with the untruncated length.
 - **Task names for `--tasks "ARC-Easy|GSM8K"`**: no registry here; PR 7 maps names to task constructors (e.g.
   `ARC-Easy` -> `ARC("ARC-Easy", "test")`, `MMLU` -> `MMLU("all", "test")`, `GSM8K` -> `GSM8K("main", "test")`,
-  `HumanEval` -> `HumanEval()`), and adds the `chat-eval` subcommand through `MatchCakeOptCLI.extra_subcommands`.
+  `HumanEval` -> `HumanEval()`), and adds the `chat-eval` subcommand through `LLMPipelineCLI.extra_subcommands`.
 - `GSM8K.reward` (nanochat's) is kept for RL (PR 8).
 
 ## Running the tests
 
 ```bash
 uv run pytest tests/test_tasks tests/test_datasets/test_text/test_sft_packing.py \
-    tests/test_datamodules/test_sft_datamodule.py tests/test_cli/test_sft_cli.py     # ~1 min on CPU, offline
+    tests/test_datamodules/test_sft_datamodule.py tests/test_tr_pipeline/test_llm_cli_sft.py     # ~1 min on CPU, offline
 uv run pytest                      # full suite
 uv run black --check src tests
 uv run isort --check-only src tests

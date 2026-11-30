@@ -8,7 +8,7 @@ from ..datasets.text.packing import (
     PackedTokenStream,
     StatefulBatchStream,
 )
-from ..datasets.text.sources import TextSource
+from ..datasets.text.text_dataset import TextDataset
 from ..tokenizers import BaseTokenizer
 
 
@@ -216,9 +216,9 @@ class PretrainDataModule(PackedBatchDataModule):
     def __init__(
         self,
         tokenizer: BaseTokenizer,
-        train_source: TextSource,
-        val_source: Optional[TextSource] = None,
-        test_source: Optional[TextSource] = None,
+        train_source: TextDataset,
+        val_source: Optional[TextDataset] = None,
+        test_source: Optional[TextDataset] = None,
         seq_len: int = 256,
         device_batch_size: int = 32,
         total_batch_size_tokens: Optional[int] = None,
@@ -241,7 +241,7 @@ class PretrainDataModule(PackedBatchDataModule):
         self.buffer_size = buffer_size
         self.tokenizer_batch_size = tokenizer_batch_size
 
-    def _source(self, split: str) -> Optional[TextSource]:
+    def _source(self, split: str) -> Optional[TextDataset]:
         if split == "train":
             return self.train_source
         if split == "val":

@@ -197,7 +197,7 @@ class TestHumanEval:
         real_import = importlib.import_module
 
         def fake_import(name, *args, **kwargs):
-            if name == "matchcake_opt.generation.execution":
+            if name == "matchcake_opt.generation.code_sandbox":
                 raise ImportError(name)
             return real_import(name, *args, **kwargs)
 

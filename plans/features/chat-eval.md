@@ -9,9 +9,9 @@ the chat template (`tokenizers.md`), `LanguageModel.generate` (`language-model.m
 This PR closes the **pretrain -> SFT -> chat eval** loop:
 
 ```bash
-matchcake-opt fit --config runs/pretrain_example.yaml
-matchcake-opt fit --config runs/sft_example.yaml --model.init_args.init_from path/to/pretrain/last.ckpt
-matchcake-opt chat-eval --config runs/sft_example.yaml --ckpt_path path/to/sft/last.ckpt --tasks "ARC-Easy|GSM8K"
+matchcake-opt-llm fit --config runs/pretrain_example.yaml
+matchcake-opt-llm fit --config runs/sft_example.yaml --model.init_args.init_from path/to/pretrain/last.ckpt
+matchcake-opt-llm chat-eval --config runs/sft_example.yaml --ckpt_path path/to/sft/last.ckpt --tasks "ARC-Easy|GSM8K"
 ```
 
 ## Files
@@ -20,20 +20,20 @@ matchcake-opt chat-eval --config runs/sft_example.yaml --ckpt_path path/to/sft/l
 |---|---|
 | `src/matchcake_opt/evaluation/chat_eval.py`, `evaluation/__init__.py` | Runner: task registry (`CHAT_EVAL_TASKS`, `register_eval_task`, `parse_task_names`), `run_categorical_eval`, `run_generative_eval`, `evaluate_task`, `run_chat_eval`, `TaskResult`, `results_to_metrics`, `save_results` (MIT notice). |
 | `src/matchcake_opt/generation/tools.py` | Calculator tool: `safe_eval` (AST whitelist), `use_calculator` (nanochat's accept / reject rules), `CalculatorTool` (tool-use state machine, MIT notice). |
-| `src/matchcake_opt/generation/execution.py` | Sandbox: `execute_code`, `ExecutionResult`, `UnsupportedPlatformError`, `is_supported_platform` (port of `execution.py`, Linux only, MIT notice). |
+| `src/matchcake_opt/generation/code_sandbox.py` | Sandbox: `execute_code`, `ExecutionResult`, `UnsupportedPlatformError`, `is_supported_platform` (port of `execution.py`, Linux only, MIT notice). |
 | `src/matchcake_opt/generation/__init__.py` | Exports of the above. |
 | `src/matchcake_opt/modules/language_model.py` | `generate(..., on_token=None)`: hook that can force the next tokens of a row (tool use). Default behaviour unchanged. |
-| `src/matchcake_opt/callbacks/chat_eval.py`, `callbacks/__init__.py` | `ChatEvalCallback`: periodic chat eval during SFT. |
-| `src/matchcake_opt/cli.py` | `chat-eval` subcommand (`MatchCakeOptCLI.chat_eval`), torchrun process group init, rank-0-only metrics file. |
+| `src/matchcake_opt/lightning_callbacks/chat_eval.py`, `callbacks/__init__.py` | `ChatEvalCallback`: periodic chat eval during SFT. |
+| `src/matchcake_opt/tr_pipeline/llm_cli.py` | `chat-eval` subcommand (`LLMPipelineCLI.chat_eval`), torchrun process group init, rank-0-only metrics file. |
 | `runs/chat_eval_example.yaml` | All `chat-eval` options with nanochat's defaults (used as a second `--config`). |
 | `runs/sft_example.yaml` | + `ChatEvalCallback` (every 200 steps) and the `chat-eval` command line. |
 | `runs/sft_smoke_cpu.yaml` | + the `chat-eval` command line of the smoke flow (comment only). |
 | `tests/fake_hub.py` | Fake `datasets.load_dataset` (moved from `tests/test_tasks/conftest.py`, now shared with the CLI tests). |
 | `tests/tiny_lm.py` | + `ScriptedLM`: deterministic test backbone that replays a token script after `<|assistant_start|>`. |
-| `tests/test_generation/test_tools.py`, `test_execution.py` | Calculator, tool hook in `generate`, sandbox (execution tests skipped off Linux). |
+| `tests/test_generation/test_tools.py`, `test_code_sandbox.py` | Calculator, tool hook in `generate`, sandbox (execution tests skipped off Linux). |
 | `tests/test_evaluation/test_chat_eval.py` | Registry, categorical / generative loops, truncation, sharding, pass@k, HumanEval, JSON. |
-| `tests/test_callbacks/test_chat_eval.py` | Callback scheduling, logging, rank handling, platform skip. |
-| `tests/test_cli/test_chat_eval_cli.py` | End-to-end: smoke pretraining -> SFT with the callback -> `chat-eval` on 2 problems of ARC-Easy and GSM8K. |
+| `tests/test_lightning_callbacks/test_chat_eval.py` | Callback scheduling, logging, rank handling, platform skip. |
+| `tests/test_tr_pipeline/test_llm_cli_chat_eval.py` | End-to-end: smoke pretraining -> SFT with the callback -> `chat-eval` on 2 problems of ARC-Easy and GSM8K. |
 
 No new dependency.
 
@@ -116,7 +116,7 @@ GSM8K's SFT data teaches the model to write `<|python_start|>expr<|python_end|>`
 
 ## Sandbox and its security limits
 
-`generation/execution.py` is nanochat's `execution.py` (itself after OpenAI's HumanEval harness). `execute_code(code,
+`generation/code_sandbox.py` is nanochat's `execution.py` (itself after OpenAI's HumanEval harness). `execute_code(code,
 timeout=5.0, maximum_memory_bytes=256 MB) -> ExecutionResult(success, stdout, stderr, error, timeout,
 memory_exceeded)`:
 
@@ -160,12 +160,12 @@ With the smoke configs (`seq_len: 32`) every ARC / GSM8K prompt is truncated (th
 ## CLI usage
 
 ```bash
-matchcake-opt chat-eval --help
-matchcake-opt chat-eval --config runs/sft_example.yaml --ckpt_path path/to/sft/last.ckpt                       # all 5 tasks
-matchcake-opt chat-eval --config runs/sft_example.yaml --ckpt_path path/to/sft/last.ckpt --tasks "ARC-Easy|GSM8K"
-matchcake-opt chat-eval --config runs/sft_example.yaml --config runs/chat_eval_example.yaml --ckpt_path ...    # options in a file
-matchcake-opt chat-eval --config runs/sft_example.yaml --ckpt_path ... --max_problems 200 --num_samples 4 --temperature 0.8
-torchrun --nproc_per_node 8 -m matchcake_opt.cli chat-eval --config runs/sft_example.yaml --ckpt_path ...    # sharded
+matchcake-opt-llm chat-eval --help
+matchcake-opt-llm chat-eval --config runs/sft_example.yaml --ckpt_path path/to/sft/last.ckpt                       # all 5 tasks
+matchcake-opt-llm chat-eval --config runs/sft_example.yaml --ckpt_path path/to/sft/last.ckpt --tasks "ARC-Easy|GSM8K"
+matchcake-opt-llm chat-eval --config runs/sft_example.yaml --config runs/chat_eval_example.yaml --ckpt_path ...    # options in a file
+matchcake-opt-llm chat-eval --config runs/sft_example.yaml --ckpt_path ... --max_problems 200 --num_samples 4 --temperature 0.8
+torchrun --nproc_per_node 8 -m matchcake_opt.tr_pipeline.llm_cli chat-eval --config runs/sft_example.yaml --ckpt_path ...    # sharded
 ```
 
 Options (defaults are nanochat's): `--tasks` (all five), `--ckpt_path`, `--batch_size 8`, `--num_samples 1`,
@@ -175,7 +175,7 @@ Options (defaults are nanochat's): `--tasks` (all five), `--ckpt_path`, `--batch
 
 How it works:
 
-- `chat-eval` is a CLI method subcommand (`MatchCakeOptCLI.extra_subcommands() == {"chat-eval": {"model",
+- `chat-eval` is a CLI method subcommand (`LLMPipelineCLI.extra_subcommands() == {"chat-eval": {"model",
   "datamodule"}}`, PR 4's extension point). The whole run config is parsed and instantiated as for `validate`
   (tokenizer links, datamodule, trainer), but no trainer loop runs.
 - With `--ckpt_path`, `_parse_ckpt_path` (PR 4/6) rebuilds the model from the checkpoint's hyperparameters
@@ -224,7 +224,7 @@ No ChatCORE aggregate (plan decision).
 ```yaml
 trainer:
   callbacks:
-    - class_path: matchcake_opt.callbacks.ChatEvalCallback
+    - class_path: matchcake_opt.lightning_callbacks.ChatEvalCallback
       init_args:
         every_n_steps: 200                 # optimizer steps; 0 = only at the last step
         tasks: ARC-Easy|ARC-Challenge|MMLU|GSM8K|HumanEval
@@ -260,15 +260,15 @@ trainer:
 | `nanochat/engine.py`: `use_calculator`, `eval_with_timeout` | `generation/tools.py`: `use_calculator`, `safe_eval` (AST, no timeout needed) |
 | `Engine.generate` tool state machine (`RowState`, forced tokens deque) | `CalculatorTool` + `LanguageModel.generate(on_token=...)` |
 | `Engine` KV cache, single prefill + cache clone | backbone `generate_step` hook if present, else full recompute (plan) |
-| `nanochat/execution.py` | `generation/execution.py` (Linux only) |
+| `nanochat/execution.py` | `generation/code_sandbox.py` (Linux only) |
 | `chat_sft.py`: `--chatcore-every`, `--chatcore-max-cat`, `--chatcore-max-sample` | `ChatEvalCallback(every_n_steps, max_categorical_problems, max_generative_problems)` |
 | results printed / wandb | JSON next to the checkpoint, `chat_eval_metrics.json`, loggers |
 
 ## Running the tests
 
 ```bash
-uv run pytest tests/test_generation tests/test_evaluation tests/test_callbacks/test_chat_eval.py \
-    tests/test_cli/test_chat_eval_cli.py           # ~1 min on CPU, offline
+uv run pytest tests/test_generation tests/test_evaluation tests/test_lightning_callbacks/test_chat_eval.py \
+    tests/test_tr_pipeline/test_llm_cli_chat_eval.py           # ~1 min on CPU, offline
 uv run pytest                                      # full suite
 uv run black --check src tests
 uv run isort --check-only src tests

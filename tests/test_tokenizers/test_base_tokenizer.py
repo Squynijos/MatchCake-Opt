@@ -6,7 +6,8 @@ import torch
 from matchcake_opt.tokenizers import (
     CHAT_SPECIAL_TOKENS,
     BaseTokenizer,
-    TiktokenTokenizer,
+    ChatTemplate,
+    HFTokenizer,
     render_conversation,
     render_for_completion,
 )
@@ -197,8 +198,8 @@ class TestRenderForCompletion:
             tokenizer.render_for_completion({"messages": [{"role": "user", "content": "q"}]})
 
 
-def test_round_trip_with_real_adapter(tiny_encoding):
-    tokenizer = TiktokenTokenizer(encoding=tiny_encoding)
+def test_round_trip_with_real_adapter(byte_level_hf_tokenizer):
+    tokenizer = HFTokenizer(tokenizer=byte_level_hf_tokenizer)
     conversation = {"messages": [{"role": "user", "content": "hello"}, {"role": "assistant", "content": "hell"}]}
     ids, mask = tokenizer.render_conversation(conversation)
     assert tokenizer.decode(ids) == (
@@ -235,3 +236,22 @@ def test_module_functions_match_methods(tokenizer):
     conversation = {"messages": [{"role": "user", "content": "q"}, {"role": "assistant", "content": "a"}]}
     assert render_conversation(tokenizer, conversation) == tokenizer.render_conversation(conversation)
     assert render_for_completion(tokenizer, conversation) == tokenizer.render_for_completion(conversation)
+
+
+def test_custom_chat_template(byte_level_hf_tokenizer):
+    template = ChatTemplate(user_start="<|im_start|>user", user_end="<|im_end|>", assistant_start="<|im_start|>bot")
+    tokenizer = HFTokenizer(tokenizer=byte_level_hf_tokenizer, chat_template=template)
+    assert tokenizer.chat_template is template
+    assert set(template.special_tokens) <= set(tokenizer.special_tokens)
+    assert "<|user_start|>" not in tokenizer.special_tokens  # only the template's markers are added
+    conversation = {"messages": [{"role": "user", "content": "hello"}, {"role": "assistant", "content": "hell"}]}
+    ids, mask = tokenizer.render_conversation(conversation)
+    assert tokenizer.decode(ids) == "<|endoftext|><|im_start|>userhello<|im_end|><|im_start|>bothell<|assistant_end|>"
+    assert sum(mask) == len(tokenizer.encode("hell")) + 1
+    prompt = tokenizer.render_for_completion(conversation)
+    assert prompt[-1] == tokenizer.encode_special("<|im_start|>bot")
+
+
+def test_chat_template_markers_deduplicated():
+    template = ChatTemplate(user_end="<|end|>", assistant_end="<|end|>")
+    assert template.special_tokens.count("<|end|>") == 1

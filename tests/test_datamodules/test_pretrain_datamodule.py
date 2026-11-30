@@ -3,7 +3,7 @@ import pytest
 import torch
 
 from matchcake_opt.datamodules import PretrainDataModule
-from matchcake_opt.datasets.text import PackedTokenLoader, TextFiles
+from matchcake_opt.datasets.text import PackedTokenLoader, TextDataset
 from tests.test_datasets.test_text.conftest import (
     make_byte_tokenizer,
     make_documents,
@@ -39,8 +39,8 @@ def tokenizer():
 @pytest.fixture
 def sources(tmp_path):
     docs = make_documents(300)
-    train = TextFiles(write_jsonl(tmp_path / "train.jsonl", docs[:250]))
-    val = TextFiles(write_jsonl(tmp_path / "val.jsonl", docs[250:]))
+    train = TextDataset("json", data_files=str(write_jsonl(tmp_path / "train.jsonl", docs[:250])))
+    val = TextDataset("json", data_files=str(write_jsonl(tmp_path / "val.jsonl", docs[250:])))
     return train, val
 
 
@@ -99,7 +99,7 @@ class TestPretrainDataModule:
         assert all(torch.equal(a, b) for a, b in zip(test_batches, val_batches))
 
     def test_test_source(self, tokenizer, sources, tmp_path):
-        test_source = TextFiles(write_jsonl(tmp_path / "test.jsonl", ["zzzz" * 10] * 4))
+        test_source = TextDataset("json", data_files=str(write_jsonl(tmp_path / "test.jsonl", ["zzzz" * 10] * 4)))
         datamodule = PretrainDataModule(tokenizer, sources[0], sources[1], test_source, seq_len=8, device_batch_size=1)
         inputs, _ = next(iter(datamodule.test_dataloader()))
         assert inputs[0, 0].item() == tokenizer.bos_token_id
@@ -130,11 +130,11 @@ class TestPretrainDataModule:
     def test_state_dict_round_trip(self, tokenizer, sources):
         datamodule = make_datamodule(tokenizer, sources)
         assert datamodule.state_dict() == {}
-        state = {"train_stream": {"epoch": 2, "file": 0, "block": 10}}
+        state = {"train_stream": {"epoch": 2, "block": 10}}
         datamodule.load_state_dict(state)  # before setup: kept until the stream exists
         datamodule.setup("fit")
         assert datamodule.state_dict() == state
-        datamodule.load_state_dict({"train_stream": {"epoch": 3, "file": 0, "block": 1}})
+        datamodule.load_state_dict({"train_stream": {"epoch": 3, "block": 1}})
         assert datamodule.state_dict()["train_stream"]["epoch"] == 3
         datamodule.load_state_dict({})
         assert datamodule.state_dict()["train_stream"]["epoch"] == 3
@@ -151,7 +151,7 @@ class TestPretrainDataModuleWithTrainer:
 
         checkpoint = torch.load(trainer.checkpoint_callback.best_model_path, weights_only=False)
         loader_state = checkpoint["loops"]["fit_loop"]["state_dict"]["combined_loader"][0]
-        assert loader_state["epoch"] == 1 and set(loader_state) == {"epoch", "file", "block"}
+        assert loader_state["epoch"] == 1 and set(loader_state) == {"epoch", "block"}
         assert checkpoint["PretrainDataModule"]["train_stream"] == loader_state
 
     def test_resume_from_checkpoint_restores_stream_state(self, tokenizer, sources, tmp_path):
@@ -177,7 +177,7 @@ class TestPretrainDataModuleWithTrainer:
         assert loaded == [saved]
         assert resumed.global_step == 5
         new_state = datamodule.state_dict()["train_stream"]
-        assert (new_state["file"], new_state["block"]) > (saved["file"], saved["block"])
+        assert (new_state["epoch"], new_state["block"]) > (saved["epoch"], saved["block"])
 
     def test_conflicting_accumulate_grad_batches(self, tokenizer, sources, tmp_path):
         datamodule = make_datamodule(tokenizer, sources, total_batch_size_tokens=64)

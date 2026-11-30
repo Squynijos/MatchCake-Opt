@@ -13,11 +13,11 @@ import pytest
 import torch
 import yaml
 
-from matchcake_opt.cli import MatchCakeOptCLI, run
 from matchcake_opt.datamodules import SFTDataModule
 from matchcake_opt.modules import LanguageModel
 from matchcake_opt.tasks import CustomJSONConversations
-from tests.test_cli.test_cli import run_dir, smoke_args
+from matchcake_opt.tr_pipeline.llm_cli import LLMPipelineCLI, run
+from tests.test_tr_pipeline.test_llm_cli import run_dir, smoke_args
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RUNS = REPO_ROOT / "runs"
@@ -52,27 +52,27 @@ def backbone_state(path: Path) -> dict:
 def pretrain_ckpt(tmp_path_factory) -> Path:
     """Checkpoint of a smoke pretraining run (6 optimizer steps), copied to its own file."""
     root = tmp_path_factory.mktemp("pretrain")
-    cli = MatchCakeOptCLI(args=smoke_args("fit", root))
+    cli = LLMPipelineCLI(args=smoke_args("fit", root))
     ckpt = tmp_path_factory.mktemp("stage") / "pretrain.ckpt"
     shutil.copy(run_dir(cli) / "checkpoints" / "last.ckpt", ckpt)
     return ckpt
 
 
 @pytest.fixture(scope="module")
-def sft(tmp_path_factory, pretrain_ckpt) -> MatchCakeOptCLI:
+def sft(tmp_path_factory, pretrain_ckpt) -> LLMPipelineCLI:
     root = tmp_path_factory.mktemp("sft")
-    return MatchCakeOptCLI(args=sft_args("fit", root, "--model.init_args.init_from", str(pretrain_ckpt)))
+    return LLMPipelineCLI(args=sft_args("fit", root, "--model.init_args.init_from", str(pretrain_ckpt)))
 
 
 class TestInitFrom:
     def test_weights_come_from_the_pretraining_checkpoint(self, pretrain_ckpt, tmp_path):
-        cli = MatchCakeOptCLI(args=sft_args("", tmp_path, "--model.init_args.init_from", str(pretrain_ckpt)), run=False)
+        cli = LLMPipelineCLI(args=sft_args("", tmp_path, "--model.init_args.init_from", str(pretrain_ckpt)), run=False)
         expected = backbone_state(pretrain_ckpt)
         for key, value in cli.model.backbone.state_dict().items():
             torch.testing.assert_close(value, expected[key])
 
     def test_without_init_from_weights_are_random(self, pretrain_ckpt, tmp_path):
-        cli = MatchCakeOptCLI(args=sft_args("", tmp_path), run=False)
+        cli = LLMPipelineCLI(args=sft_args("", tmp_path), run=False)
         expected = backbone_state(pretrain_ckpt)
         assert any(not torch.equal(v, expected[k]) for k, v in cli.model.backbone.state_dict().items())
 
@@ -121,7 +121,7 @@ class TestSFTFit:
                 torch.testing.assert_close(model.backbone.state_dict()[key], value)
             metrics = run(sft_args("validate", tmp_path, "--ckpt_path", str(ckpt)))
             assert metrics["val_loss"] == pytest.approx(sft.metrics["val_loss"], rel=1e-5)
-            resumed = MatchCakeOptCLI(
+            resumed = LLMPipelineCLI(
                 args=sft_args("fit", tmp_path, "--ckpt_path", str(ckpt), "--trainer.max_steps", "6")
             )
             assert resumed.metrics["global_step"] == 6
@@ -132,7 +132,7 @@ class TestSFTFit:
 @pytest.mark.parametrize("config", ["sft_example.yaml", "sft_smoke_cpu.yaml"])
 def test_sft_configs_parse(config, capsys):
     with pytest.raises(SystemExit) as info:
-        MatchCakeOptCLI(args=["fit", "--config", str(RUNS / config), "--print_config"])
+        LLMPipelineCLI(args=["fit", "--config", str(RUNS / config), "--print_config"])
     assert info.value.code in (0, None)
     printed = yaml.safe_load(capsys.readouterr().out)
     assert printed["data"]["class_path"] == "matchcake_opt.datamodules.SFTDataModule"

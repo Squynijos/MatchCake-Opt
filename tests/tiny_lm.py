@@ -4,10 +4,10 @@ Tiny classical backbones for the language-model tests only (nothing classical is
 
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-import tiktoken
 import torch
+from tokenizers import Tokenizer, decoders, models, pre_tokenizers
 
-from matchcake_opt.tokenizers import TiktokenTokenizer
+from matchcake_opt.tokenizers import HFTokenizer
 
 
 class TinyLM(torch.nn.Module):
@@ -61,21 +61,26 @@ class TinyLMWithHooks(TinyLM):
         return 6.0 * sum(p.numel() for p in self.parameters())
 
 
-class ByteTokenizer(TiktokenTokenizer):
+class ByteTokenizer(HFTokenizer):
     """
     Offline test tokenizer: one token per byte (ids 0-255), BOS ``<|endoftext|>`` = 256, plus the chat specials.
 
     Takes no required argument, so a run config can select it with ``class_path: tests.tiny_lm.ByteTokenizer``.
     """
 
-    def __init__(self, num_threads: int = 1):
-        encoding = tiktoken.Encoding(
-            name="bytes",
-            pat_str=r"""[\s\S]""",
-            mergeable_ranks={bytes([i]): i for i in range(256)},
-            special_tokens={"<|endoftext|>": 256},
-        )
-        super().__init__(encoding=encoding, num_threads=num_threads)
+    def __init__(self) -> None:
+        alphabet = sorted(pre_tokenizers.ByteLevel.alphabet(), key=_byte_of)
+        tokenizer = Tokenizer(models.BPE(vocab={char: _byte_of(char) for char in alphabet}, merges=[]))
+        tokenizer.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False, use_regex=False)
+        tokenizer.decoder = decoders.ByteLevel()
+        tokenizer.add_special_tokens(["<|endoftext|>"])
+        super().__init__(tokenizer=tokenizer)
+
+
+def _byte_of(char: str) -> int:
+    from matchcake_opt.tokenizers.hf_tokenizer import _byte_level_alphabet_to_byte
+
+    return _byte_level_alphabet_to_byte()[char]
 
 
 class ScriptedLM(torch.nn.Module):

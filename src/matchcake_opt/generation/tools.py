@@ -47,12 +47,7 @@ import ast
 import operator
 from typing import Any, Callable, Dict, List, Optional, Sequence, Union
 
-from ..tokenizers.chat_template import (
-    OUTPUT_END,
-    OUTPUT_START,
-    PYTHON_END,
-    PYTHON_START,
-)
+from ..tokenizers.chat_template import DEFAULT_CHAT_TEMPLATE
 
 Number = Union[int, float]
 
@@ -203,10 +198,11 @@ class CalculatorTool:
     def __init__(self, tokenizer: Any, calculator: Callable[[str], Optional[Any]] = use_calculator):
         self.tokenizer = tokenizer
         self.calculator = calculator
-        self.python_start = tokenizer.encode_special(PYTHON_START)
-        self.python_end = tokenizer.encode_special(PYTHON_END)
-        self.output_start = tokenizer.encode_special(OUTPUT_START)
-        self.output_end = tokenizer.encode_special(OUTPUT_END)
+        template = getattr(tokenizer, "chat_template", DEFAULT_CHAT_TEMPLATE)
+        self.python_start = tokenizer.encode_special(template.python_start)
+        self.python_end = tokenizer.encode_special(template.python_end)
+        self.output_start = tokenizer.encode_special(template.output_start)
+        self.output_end = tokenizer.encode_special(template.output_end)
         self._rows: Dict[int, _RowState] = {}
         self.calls: List[Dict[str, Any]] = []
         """Every tool call: ``{"row", "expression", "result"}`` (for inspection and tests)."""

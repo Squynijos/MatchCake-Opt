@@ -5,7 +5,7 @@ of section 4, review decisions Q3, Q6, Q7). This PR wires PR 1 (`feat/tokenizers
 PR 3 (`feat/language-model`) into one LightningCLI entrypoint, so a pretraining run is one YAML file:
 
 ```bash
-matchcake-opt fit --config runs/pretrain_example.yaml
+matchcake-opt-llm fit --config runs/pretrain_example.yaml
 ```
 
 The branch contains a merge of `feat/text-data` (it was created from `feat/language-model`). The merge was clean
@@ -15,44 +15,44 @@ The branch contains a merge of `feat/text-data` (it was created from `feat/langu
 
 | File | Role |
 |---|---|
-| `src/matchcake_opt/cli.py` | `MatchCakeOptCLI` (LightningCLI subclass), `run(args) -> dict`, `main()` (console script). |
-| `src/matchcake_opt/callbacks/sampling.py`, `callbacks/__init__.py` | `SamplingCallback`, `DEFAULT_PROMPTS` (nanochat's base-training prompts). |
+| `src/matchcake_opt/tr_pipeline/llm_cli.py` | `LLMPipelineCLI` (LightningCLI subclass), `run(args) -> dict`, `main()` (console script). |
+| `src/matchcake_opt/lightning_callbacks/sampling.py`, `callbacks/__init__.py` | `SamplingCallback`, `DEFAULT_PROMPTS` (nanochat's base-training prompts). |
 | `runs/smoke_cpu.yaml` | Tiny CPU smoke run: `seq_len: 32`, 6 optimizer steps, local text, test-only backbone. |
 | `runs/pretrain_example.yaml` | Plan section 3.5 config (ClimbMix, gpt2, `seq_len: 256`), with the layout changes below. |
 | `runs/data/smoke_train.txt`, `smoke_val.txt` | ~500 characters each of hand-written text for the smoke run. |
-| `pyproject.toml`, `uv.lock` | `jsonargparse[signatures]>=4.27.7` (4.53.0 locked), `[project.scripts] matchcake-opt`, mypy override for `jsonargparse`. |
+| `pyproject.toml`, `uv.lock` | `jsonargparse[signatures]>=4.27.7` (4.53.0 locked), `[project.scripts] matchcake-opt-llm`, mypy override for `jsonargparse`. |
 | `.gitignore` | `runs/outputs/` (default output dir of the example configs). |
 | `src/matchcake_opt/modules/language_model.py` | Integration changes (see "Changes to PR 2 / PR 3 code"). |
 | `src/matchcake_opt/optim/schedulers.py` | `WarmupWarmdownLR.state_dict` without the multiplier object. |
-| `src/matchcake_opt/datamodules/pretrain_datamodule.py` | `test_source` + `test_dataloader` (needed by `matchcake-opt test`). |
+| `src/matchcake_opt/datamodules/pretrain_datamodule.py` | `test_source` + `test_dataloader` (needed by `matchcake-opt-llm test`). |
 | `tests/tiny_lm.py` | + `ByteTokenizer`: offline byte-level tokenizer selectable by `class_path` in tests. |
-| `tests/test_cli/test_cli.py` | End-to-end smoke test (fit, validate, test, resume), config parsing, extension point. |
-| `tests/test_callbacks/test_sampling.py` | `SamplingCallback` unit tests. |
+| `tests/test_tr_pipeline/test_llm_cli.py` | End-to-end smoke test (fit, validate, test, resume), config parsing, extension point. |
+| `tests/test_lightning_callbacks/test_sampling.py` | `SamplingCallback` unit tests. |
 | `tests/test_modules/…`, `tests/test_optim/…`, `tests/test_datamodules/…` | Tests of the integration changes. |
 
 ## CLI usage
 
 ```bash
-matchcake-opt --help
-matchcake-opt fit --help                                   # every option, incl. model / data / tokenizer
-matchcake-opt fit --config runs/smoke_cpu.yaml             # tiny CPU run (downloads the gpt2 BPE once)
-matchcake-opt fit --config runs/pretrain_example.yaml --print_config          # resolved config, no run
-matchcake-opt fit --config runs/pretrain_example.yaml --trainer.max_steps 100 \
+matchcake-opt-llm --help
+matchcake-opt-llm fit --help                                   # every option, incl. model / data / tokenizer
+matchcake-opt-llm fit --config runs/smoke_cpu.yaml             # tiny CPU run (downloads the gpt2 tokenizer once)
+matchcake-opt-llm fit --config runs/pretrain_example.yaml --print_config          # resolved config, no run
+matchcake-opt-llm fit --config runs/pretrain_example.yaml --trainer.max_steps 100 \
     --model.init_args.optimizer.init_args.lr 3e-4          # override any value on the command line
-matchcake-opt fit --config run.yaml --ckpt_path path/to/last.ckpt             # resume a run
-matchcake-opt validate --config run.yaml --ckpt_path path/to/last.ckpt        # val_loss, val_bpb
-matchcake-opt test --config run.yaml --ckpt_path path/to/last.ckpt            # test_loss, test_bpb
+matchcake-opt-llm fit --config run.yaml --ckpt_path path/to/last.ckpt             # resume a run
+matchcake-opt-llm validate --config run.yaml --ckpt_path path/to/last.ckpt        # val_loss, val_bpb
+matchcake-opt-llm test --config run.yaml --ckpt_path path/to/last.ckpt            # test_loss, test_bpb
 ```
 
-`python -m matchcake_opt.cli ...` is equivalent. From Python (AutoML, notebooks, plan Q6):
+`python -m matchcake_opt.tr_pipeline.llm_cli ...` is equivalent. From Python (AutoML, notebooks, plan Q6):
 
 ```python
-from matchcake_opt.cli import run, MatchCakeOptCLI
+from matchcake_opt.tr_pipeline.llm_cli import run, LLMPipelineCLI
 
 metrics = run(["fit", "--config", "runs/smoke_cpu.yaml", "--trainer.max_steps", "10"])
 # {'train_loss': ..., 'val_loss': ..., 'val_bpb': ..., 'lr-AdamW': ..., 'train_tok_per_sec': ...,
 #  'global_step': 10, 'fit_time': ...}
-cli = MatchCakeOptCLI(args=[...])   # same, keeps cli.model / cli.datamodule / cli.trainer / cli.metrics
+cli = LLMPipelineCLI(args=[...])   # same, keeps cli.model / cli.datamodule / cli.trainer / cli.metrics
 ```
 
 `args` can also be a config dict (`{"fit": {...}}`), so a search loop can build configs without YAML files.
@@ -65,7 +65,7 @@ TensorBoard logger):
 | File | Written by |
 |---|---|
 | `config.yaml` | LightningCLI `SaveConfigCallback`: the full resolved config (all defaults, tokenizer block included). Overwritten if it exists (`save_config_kwargs={"overwrite": True}`), so a resumed run in the same directory does not abort. |
-| `<subcommand>_metrics.json` | `MatchCakeOptCLI.save_metrics` (`fit_metrics.json`, `validate_metrics.json`, ...), same content as the returned dict. |
+| `<subcommand>_metrics.json` | `LLMPipelineCLI.save_metrics` (`fit_metrics.json`, `validate_metrics.json`, ...), same content as the returned dict. |
 | `checkpoints/*.ckpt` | `ModelCheckpoint` from the config (`every_n_train_steps`, `save_last`). |
 | `samples.jsonl` | `SamplingCallback` (also `add_text` to TensorBoard). |
 | `events.out.tfevents.*`, `hparams.yaml` | TensorBoard logger. |
@@ -74,9 +74,9 @@ TensorBoard logger):
 
 ```yaml
 seed_everything: 42
-tokenizer:                     # NEW top-level block (MatchCakeOptCLI), any BaseTokenizer
-  class_path: matchcake_opt.tokenizers.TiktokenTokenizer
-  init_args: {name: gpt2}
+tokenizer:                     # NEW top-level block (LLMPipelineCLI), any BaseTokenizer
+  class_path: matchcake_opt.tokenizers.HFTokenizer
+  init_args: {name_or_path: openai-community/gpt2}
 data:                          # any LightningDataModule with a `tokenizer` argument
   class_path: matchcake_opt.datamodules.PretrainDataModule
   init_args: {train_source: ..., val_source: ..., seq_len: 256, device_batch_size: 32, total_batch_size_tokens: 65536}
@@ -122,7 +122,7 @@ steps: with 8 accumulation steps, `val_check_interval: 2000` = every 250 optimiz
 ## `SamplingCallback`
 
 ```yaml
-- class_path: matchcake_opt.callbacks.SamplingCallback
+- class_path: matchcake_opt.lightning_callbacks.SamplingCallback
   init_args: {every_n_steps: 1000, prompts: [...], max_new_tokens: 16, temperature: 0.0, top_k: null, seed: 42}
 ```
 
@@ -189,7 +189,7 @@ LanguageModel.configure_optimizers ──► optimizer(params or param_groups ho
 ### Extension point for new subcommands (PR 7 `chat-eval`)
 
 ```python
-class ChatCLI(MatchCakeOptCLI):
+class ChatCLI(LLMPipelineCLI):
     @staticmethod
     def extra_subcommands():
         return {"chat-eval": {"model", "datamodule"}}      # arguments filled by the CLI, not options
@@ -201,24 +201,24 @@ class ChatCLI(MatchCakeOptCLI):
 
 `chat-eval` → method `chat_eval`; its typed arguments become `--tasks`, `--max_problems` (and config keys), the full
 model / data / tokenizer / trainer config is available as for `fit`, and the same links apply. The simplest path for
-PR 7 is to add the subcommand to `MatchCakeOptCLI.extra_subcommands` directly. Tested with a dummy subcommand.
+PR 7 is to add the subcommand to `LLMPipelineCLI.extra_subcommands` directly. Tested with a dummy subcommand.
 
 ## Running the tests and the smoke run
 
 ```bash
-uv run pytest tests/test_cli tests/test_callbacks        # ~45 s on CPU, offline
+uv run pytest tests/test_tr_pipeline tests/test_lightning_callbacks        # ~45 s on CPU, offline
 uv run pytest                                           # full suite
 uv run black --check src tests
 uv run isort --check-only src tests
 uv run mypy src
 
-# manual smoke run (from the repository root); the gpt2 BPE is downloaded once by tiktoken
-uv run matchcake-opt fit --config runs/smoke_cpu.yaml
+# manual smoke run (from the repository root); the gpt2 tokenizer is downloaded once from the Hub
+uv run matchcake-opt-llm fit --config runs/smoke_cpu.yaml
 # fully offline, as the tests do:
-uv run matchcake-opt fit --config runs/smoke_cpu.yaml --tokenizer tests.tiny_lm.ByteTokenizer
+uv run matchcake-opt-llm fit --config runs/smoke_cpu.yaml --tokenizer tests.tiny_lm.ByteTokenizer
 ```
 
-The smoke test (`tests/test_cli/test_cli.py`) runs the shipped `runs/smoke_cpu.yaml` with the byte tokenizer:
+The smoke test (`tests/test_tr_pipeline/test_llm_cli.py`) runs the shipped `runs/smoke_cpu.yaml` with the byte tokenizer:
 `fit` for 6 optimizer steps (2 micro-batches each, from `total_batch_size_tokens: 128`) on `runs/data/*.txt`, then
 checks the returned metrics (finite `train_loss`, `val_loss`, `val_bpb`, `lr-AdamW`), `fit_metrics.json`,
 `config.yaml`, checkpoints at steps 3 and 6 + `last.ckpt`, the links (shared tokenizer, `vocab_size`), gradient

@@ -4,7 +4,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from matchcake_opt.callbacks import DEFAULT_PROMPTS, SamplingCallback
+from matchcake_opt.lightning_callbacks import DEFAULT_PROMPTS, SamplingCallback
 from matchcake_opt.modules import LanguageModel
 from tests.tiny_lm import ByteTokenizer, TinyLM
 
@@ -48,7 +48,10 @@ class TestSample:
         assert first == second
         assert [s["prompt"] for s in first] == ["Hello", "The sky is"]
         for sample in first:
-            assert len(sample["completion"].encode("utf-8", errors="replace")) <= 5 * 3
+            text = sample["completion"]
+            for special in tokenizer.special_tokens:  # a random model may emit special tokens (one token each)
+                text = text.replace(special, "#")
+            assert len(text.encode("utf-8", errors="replace")) <= 5 * 3
 
     def test_completion_is_decoded_new_tokens(self, model, tokenizer):
         callback = SamplingCallback(prompts=["ab"], max_new_tokens=4, stop_at_bos=False)

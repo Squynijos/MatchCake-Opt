@@ -81,7 +81,7 @@ class LanguageModel(BaseModel):
         ``set_total_steps`` method gets the trainer's number of optimizer steps.
     :param lr_scheduler_interval: Lightning scheduler interval, ``"step"`` (default) or ``"epoch"``.
     :param tokenizer: Tokenizer of the data, used for its ``token_bytes`` table (bits per byte) and kept as
-        ``self.tokenizer`` for callbacks that decode text (e.g. :class:`~matchcake_opt.callbacks.SamplingCallback`).
+        ``self.tokenizer`` for callbacks that decode text (e.g. :class:`~matchcake_opt.lightning_callbacks.SamplingCallback`).
     :param token_bytes: Bytes per token id, instead of ``tokenizer``. Without either, no bpb is computed.
     :param param_groups_kwargs: Keyword arguments for the backbone's ``param_groups`` hook.
     :param init_from: Checkpoint whose backbone weights are loaded at construction (a Lightning ``.ckpt`` of a

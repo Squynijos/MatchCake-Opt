@@ -1,4 +1,4 @@
-"""ChatEvalCallback unit tests (the end-to-end run during SFT is in ``tests/test_cli/test_chat_eval_cli.py``)."""
+"""ChatEvalCallback unit tests (the end-to-end run during SFT is in ``tests/test_tr_pipeline/test_llm_cli_chat_eval.py``)."""
 
 import json
 from types import SimpleNamespace
@@ -6,7 +6,7 @@ from typing import Any, Dict, List
 
 import pytest
 
-from matchcake_opt.callbacks import ChatEvalCallback
+from matchcake_opt.lightning_callbacks import ChatEvalCallback
 from matchcake_opt.modules import LanguageModel
 from matchcake_opt.tokenizers.chat_template import ASSISTANT_START
 from tests.fake_hub import fake_hub  # noqa: F401  (fixture)

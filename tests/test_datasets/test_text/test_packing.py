@@ -7,12 +7,11 @@ import torch
 from matchcake_opt.datasets.text import (
     PackedTokenLoader,
     PackedTokenStream,
-    TextFiles,
+    TextDataset,
     best_fit_fill_row,
 )
-from matchcake_opt.datasets.text.sources import ParquetShards
 
-from .conftest import make_documents, write_jsonl
+from .conftest import jsonl_source, make_documents, write_jsonl
 
 
 def nanochat_reference(tokenizer, documents: List[str], B: int, T: int, buffer_size: int, tokenizer_batch_size: int):
@@ -96,7 +95,7 @@ class TestBestFitFillRow:
 class TestPackedTokenStream:
     def test_matches_nanochat(self, byte_tokenizer, corpus_file):
         stream = PackedTokenStream(
-            TextFiles(corpus_file), byte_tokenizer, seq_len=16, batch_size=3, buffer_size=10, tokenizer_batch_size=7
+            jsonl_source(corpus_file), byte_tokenizer, seq_len=16, batch_size=3, buffer_size=10, tokenizer_batch_size=7
         )
         reference = nanochat_reference(
             byte_tokenizer, make_documents(200), B=3, T=16, buffer_size=10, tokenizer_batch_size=7
@@ -107,7 +106,9 @@ class TestPackedTokenStream:
 
     @pytest.mark.parametrize("seq_len", [1, 2, 7, 64])
     def test_shapes_shift_and_bos(self, byte_tokenizer, corpus_file, seq_len):
-        stream = PackedTokenStream(TextFiles(corpus_file), byte_tokenizer, seq_len=seq_len, batch_size=4, buffer_size=8)
+        stream = PackedTokenStream(
+            jsonl_source(corpus_file), byte_tokenizer, seq_len=seq_len, batch_size=4, buffer_size=8
+        )
         for inputs, targets in take(iter(stream), 5):
             assert inputs.shape == targets.shape == (4, seq_len)
             assert inputs.dtype == targets.dtype == torch.long
@@ -116,7 +117,7 @@ class TestPackedTokenStream:
 
     def test_rows_hold_whole_or_cropped_documents(self, byte_tokenizer, corpus_file):
         documents = set(make_documents(200))
-        stream = PackedTokenStream(TextFiles(corpus_file), byte_tokenizer, seq_len=63, batch_size=2, buffer_size=20)
+        stream = PackedTokenStream(jsonl_source(corpus_file), byte_tokenizer, seq_len=63, batch_size=2, buffer_size=20)
         for inputs, targets in take(iter(stream), 10):
             rows = torch.cat([inputs, targets[:, -1:]], dim=1)
             for row in rows:
@@ -126,14 +127,14 @@ class TestPackedTokenStream:
 
     def test_finite_stream_drops_last_incomplete_batch(self, byte_tokenizer, tmp_path):
         path = write_jsonl(tmp_path / "small.jsonl", ["abc"] * 10)  # 10 documents of 4 tokens
-        stream = PackedTokenStream(TextFiles(path), byte_tokenizer, seq_len=7, batch_size=2, infinite=False)
+        stream = PackedTokenStream(jsonl_source(path), byte_tokenizer, seq_len=7, batch_size=2, infinite=False)
         batches = list(stream)
         assert len(batches) == 2  # 40 tokens / 8 per row = 5 rows -> 2 full batches of 2 rows
         assert list(stream) and len(list(stream)) == 2  # restarts from the beginning
 
     def test_infinite_stream_loops_and_counts_epochs(self, byte_tokenizer, tmp_path):
         path = write_jsonl(tmp_path / "small.jsonl", ["abc"] * 4)
-        stream = PackedTokenStream(TextFiles(path), byte_tokenizer, seq_len=7, batch_size=1, buffer_size=1)
+        stream = PackedTokenStream(jsonl_source(path), byte_tokenizer, seq_len=7, batch_size=1, buffer_size=1)
         items = take(stream.iter_with_state(), 6)
         epochs = [meta["state"]["epoch"] for _, _, meta in items]
         assert epochs[0] == 1 and epochs[-1] >= 3
@@ -141,7 +142,7 @@ class TestPackedTokenStream:
 
     def test_empty_shard_raises(self, byte_tokenizer, tmp_path):
         path = write_jsonl(tmp_path / "one.jsonl", ["abc"])
-        stream = PackedTokenStream(TextFiles(path), byte_tokenizer, seq_len=4, batch_size=1, rank=1, world_size=2)
+        stream = PackedTokenStream(jsonl_source(path), byte_tokenizer, seq_len=4, batch_size=1, rank=1, world_size=2)
         with pytest.raises(RuntimeError, match="no documents"):
             next(iter(stream))
 
@@ -149,7 +150,7 @@ class TestPackedTokenStream:
         seen = []
         for rank in range(2):
             stream = PackedTokenStream(
-                TextFiles(corpus_file),
+                jsonl_source(corpus_file),
                 byte_tokenizer,
                 seq_len=255,
                 batch_size=1,
@@ -168,7 +169,7 @@ class TestPackedTokenStream:
         monkeypatch.setattr(torch.distributed, "is_initialized", lambda: True)
         monkeypatch.setattr(torch.distributed, "get_rank", lambda: 3)
         monkeypatch.setattr(torch.distributed, "get_world_size", lambda: 4)
-        stream = PackedTokenStream(TextFiles(corpus_file), byte_tokenizer, seq_len=8, batch_size=1)
+        stream = PackedTokenStream(jsonl_source(corpus_file), byte_tokenizer, seq_len=8, batch_size=1)
         assert stream.shard_info() == (3, 4, 0)
 
     @pytest.mark.parametrize(
@@ -178,10 +179,10 @@ class TestPackedTokenStream:
         args = dict(seq_len=8, batch_size=2)
         args.update(kwargs)
         with pytest.raises(ValueError):
-            PackedTokenStream(TextFiles(corpus_file), byte_tokenizer, **args)
+            PackedTokenStream(jsonl_source(corpus_file), byte_tokenizer, **args)
 
     def test_picklable(self, byte_tokenizer, corpus_file):
-        stream = PackedTokenStream(TextFiles(corpus_file), byte_tokenizer, seq_len=8, batch_size=2)
+        stream = PackedTokenStream(jsonl_source(corpus_file), byte_tokenizer, seq_len=8, batch_size=2)
         copy = pickle.loads(pickle.dumps(stream))
         torch.testing.assert_close(next(iter(copy)), next(iter(stream)))
 
@@ -191,18 +192,20 @@ class TestStreamState:
         return PackedTokenStream(source, tokenizer, seq_len=31, batch_size=2, buffer_size=4, **kwargs)
 
     def test_state_tracks_consumed_batches(self, byte_tokenizer, parquet_dir):
-        stream = self.make_stream(ParquetShards("train", data_dir=parquet_dir), byte_tokenizer, tokenizer_batch_size=5)
+        stream = self.make_stream(
+            TextDataset("parquet", data_files=str(parquet_dir / "*.parquet")), byte_tokenizer, tokenizer_batch_size=5
+        )
         assert stream.state_dict() == {}
         iterator = iter(stream)
         next(iterator)
         first = stream.state_dict()
-        assert set(first) == {"epoch", "file", "block"} and first["epoch"] == 1
+        assert set(first) == {"epoch", "block"} and first["epoch"] == 1
         take(iterator, 10)
         later = stream.state_dict()
-        assert (later["epoch"], later["file"], later["block"]) > (first["epoch"], first["file"], first["block"])
+        assert (later["epoch"], later["block"]) > (first["epoch"], first["block"])
 
     def test_resume_continues_after_saved_position(self, byte_tokenizer, parquet_dir):
-        source = ParquetShards("train", data_dir=parquet_dir)
+        source = TextDataset("parquet", data_files=str(parquet_dir / "*.parquet"))
         stream = self.make_stream(source, byte_tokenizer, tokenizer_batch_size=5)
         iterator = iter(stream)
         take(iterator, 3)
@@ -213,18 +216,17 @@ class TestStreamState:
         assert resumed.state_dict() == state
         _, _, meta = next(resumed.iter_with_state())
         new = meta["state"]
-        assert (new["epoch"], new["file"], new["block"]) > (state["epoch"], state["file"], state["block"])
+        assert (new["epoch"], new["block"]) > (state["epoch"], state["block"])
 
-        # the first documents after resuming come from the block after the saved one (nothing repeated)
-        documents = make_documents(80)[:60]
-        saved_index = state["file"] * 20 + state["block"] * 5
+        # the first documents after resuming come after the saved one (nothing repeated); one shard: block = index
+        documents = make_documents(80)
         inputs, _ = next(iter(resumed))
         whole_docs = [doc for row in inputs for doc in row_documents(byte_tokenizer, row)[:-1]]
         assert whole_docs
-        assert all(documents.index(doc) >= saved_index + 5 for doc in whole_docs)
+        assert all(documents.index(doc) > state["block"] for doc in whole_docs)
 
     def test_load_empty_state_restarts(self, byte_tokenizer, corpus_file):
-        stream = self.make_stream(TextFiles(corpus_file), byte_tokenizer)
+        stream = self.make_stream(jsonl_source(corpus_file), byte_tokenizer)
         expected = next(iter(stream))
         take(iter(stream), 3)
         stream.load_state_dict({})
@@ -233,19 +235,19 @@ class TestStreamState:
 
     def test_invalid_state(self, byte_tokenizer, corpus_file):
         with pytest.raises(KeyError):
-            self.make_stream(TextFiles(corpus_file), byte_tokenizer).load_state_dict({"epoch": 1})
+            self.make_stream(jsonl_source(corpus_file), byte_tokenizer).load_state_dict({"epoch": 1})
 
     def test_state_is_max_over_workers(self, byte_tokenizer, corpus_file):
-        stream = self.make_stream(TextFiles(corpus_file), byte_tokenizer)
-        stream.observe({"worker": 0, "state": {"epoch": 1, "file": 0, "block": 8}})
-        stream.observe({"worker": 1, "state": {"epoch": 1, "file": 1, "block": 3}})
-        stream.observe({"worker": 0, "state": {"epoch": 1, "file": 0, "block": 12}})
-        assert stream.state_dict() == {"epoch": 1, "file": 1, "block": 3}
+        stream = self.make_stream(jsonl_source(corpus_file), byte_tokenizer)
+        stream.observe({"worker": 0, "state": {"epoch": 1, "block": 8}})
+        stream.observe({"worker": 1, "state": {"epoch": 2, "block": 3}})
+        stream.observe({"worker": 0, "state": {"epoch": 1, "block": 12}})
+        assert stream.state_dict() == {"epoch": 2, "block": 3}
 
 
 class TestPackedTokenLoader:
     def test_yields_pairs_and_tracks_state(self, byte_tokenizer, corpus_file):
-        stream = PackedTokenStream(TextFiles(corpus_file), byte_tokenizer, seq_len=8, batch_size=2, buffer_size=4)
+        stream = PackedTokenStream(jsonl_source(corpus_file), byte_tokenizer, seq_len=8, batch_size=2, buffer_size=4)
         loader = PackedTokenLoader(stream)
         batch = next(iter(loader))
         assert len(batch) == 2 and batch[0].shape == (2, 8)
@@ -259,7 +261,7 @@ class TestPackedTokenLoader:
 
     def test_workers_read_disjoint_shards(self, byte_tokenizer, corpus_file):
         stream = PackedTokenStream(
-            TextFiles(corpus_file), byte_tokenizer, seq_len=255, batch_size=1, infinite=False, rank=0, world_size=1
+            jsonl_source(corpus_file), byte_tokenizer, seq_len=255, batch_size=1, infinite=False, rank=0, world_size=1
         )
         loader = PackedTokenLoader(stream, num_workers=2)
         docs: List[str] = []

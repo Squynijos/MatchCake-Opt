@@ -1,12 +1,12 @@
 """
-Command line entrypoint of the language-model pipeline (``matchcake-opt`` console script).
+Command line entrypoint of the language-model pipeline (``matchcake-opt-llm`` console script).
 
 .. code-block:: bash
 
-    matchcake-opt fit --config runs/pretrain_example.yaml
-    matchcake-opt validate --config runs/pretrain_example.yaml --ckpt_path path/to/last.ckpt
-    matchcake-opt test --config runs/pretrain_example.yaml --ckpt_path path/to/last.ckpt
-    matchcake-opt chat-eval --config runs/sft_example.yaml --ckpt_path path/to/sft/last.ckpt --tasks "ARC-Easy|GSM8K"
+    matchcake-opt-llm fit --config runs/pretrain_example.yaml
+    matchcake-opt-llm validate --config runs/pretrain_example.yaml --ckpt_path path/to/last.ckpt
+    matchcake-opt-llm test --config runs/pretrain_example.yaml --ckpt_path path/to/last.ckpt
+    matchcake-opt-llm chat-eval --config runs/sft_example.yaml --ckpt_path path/to/sft/last.ckpt --tasks "ARC-Easy|GSM8K"
 
 A run config is a LightningCLI config with one extra top-level block, ``tokenizer``. The tokenizer is instantiated
 once and shared through instantiation links:
@@ -40,7 +40,7 @@ from lightning.pytorch.cli import (
 )
 from lightning.pytorch.utilities import rank_zero_info
 
-from .evaluation.chat_eval import (
+from ..evaluation.chat_eval import (
     DEFAULT_TASKS,
     TaskResult,
     parse_task_names,
@@ -48,8 +48,8 @@ from .evaluation.chat_eval import (
     run_chat_eval,
     save_results,
 )
-from .modules.language_model import LanguageModel
-from .tokenizers.base_tokenizer import BaseTokenizer
+from ..modules.language_model import LanguageModel
+from ..tokenizers.base_tokenizer import BaseTokenizer
 
 
 def tokenizer_vocab_size(tokenizer: BaseTokenizer) -> int:
@@ -67,7 +67,7 @@ def metrics_to_floats(metrics: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
-class MatchCakeOptCLI(LightningCLI):
+class LLMPipelineCLI(LightningCLI):
     """
     LightningCLI of the language-model pipeline.
 
@@ -416,13 +416,13 @@ def _init_distributed_from_env() -> bool:
     return True
 
 
-def run(args: ArgsType = None, cli_class: type = MatchCakeOptCLI, **cli_kwargs: Any) -> Dict[str, Any]:
+def run(args: ArgsType = None, cli_class: type = LLMPipelineCLI, **cli_kwargs: Any) -> Dict[str, Any]:
     """
     Run one subcommand from Python and return its metrics (AutoML-friendly, like ``LightningPipeline.run()``).
 
     :param args: Command line arguments, e.g. ``["fit", "--config", "runs/smoke_cpu.yaml"]``, or a config dict
         ``{"fit": {...}}``. ``None`` reads ``sys.argv``.
-    :param cli_class: CLI class (a subclass of :class:`MatchCakeOptCLI`).
+    :param cli_class: CLI class (a subclass of :class:`LLMPipelineCLI`).
     :param cli_kwargs: Extra keyword arguments of the CLI class.
     :return: The metrics of the subcommand (also written to ``<log_dir>/<subcommand>_metrics.json``).
     """
@@ -432,14 +432,14 @@ def run(args: ArgsType = None, cli_class: type = MatchCakeOptCLI, **cli_kwargs: 
 
 def main(args: Optional[Iterable[str]] = None) -> None:
     """
-    Entry point of the ``matchcake-opt`` console script.
+    Entry point of the ``matchcake-opt-llm`` console script.
 
     The current directory is put on ``sys.path`` (as ``python -m`` does), so that ``class_path`` entries can name
     modules of the project the command is run from (e.g. ``my_project.models.MyFermionicLM``).
     """
     if os.getcwd() not in sys.path and "" not in sys.path:
         sys.path.insert(0, os.getcwd())
-    MatchCakeOptCLI(args=None if args is None else list(args))
+    LLMPipelineCLI(args=None if args is None else list(args))
 
 
 if __name__ == "__main__":  # pragma: no cover

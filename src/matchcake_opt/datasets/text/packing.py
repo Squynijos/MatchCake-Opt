@@ -42,7 +42,7 @@ Original code under the MIT License:
     SOFTWARE.
 
 Changes from the original: the streams are ``torch.utils.data.IterableDataset`` objects sharded by DDP rank **and**
-DataLoader worker, read any :class:`~matchcake_opt.datasets.text.sources.TextSource` (pretraining) or indexable
+DataLoader worker, read a :class:`~matchcake_opt.datasets.text.TextDataset` (pretraining) or indexable
 sequence of conversations (SFT), can be finite (one pass, for validation), yield CPU tensors (Lightning moves them
 to the device), and their resume state is collected from the batches actually consumed (:class:`PackedTokenLoader`).
 The SFT stream renders conversations truncated to the row length (nanochat relies on ``max_tokens=2048`` being
@@ -58,12 +58,12 @@ import torch
 from torch.utils.data import DataLoader, IterableDataset, get_worker_info
 
 from ...tokenizers import BaseTokenizer, Conversation
-from .sources import Position, TextSource
+from .text_dataset import TextDataset
 
 StreamState = Dict[str, int]
-"""Resume state of a stream, e.g. ``{"epoch": e, "file": f, "block": b}`` (empty before anything was read)."""
+"""Resume state of a stream, e.g. ``{"epoch": e, "block": b}`` (empty before anything was read)."""
 
-_STATE_KEYS = ("epoch", "file", "block")
+_STATE_KEYS = ("epoch", "block")
 _CONVERSATION_STATE_KEYS = ("epoch", "index")
 
 
@@ -191,7 +191,7 @@ class StatefulBatchStream(IterableDataset):
 
 class PackedTokenStream(StatefulBatchStream):
     """
-    Infinite (or single-pass) stream of packed ``(inputs, targets)`` batches built from a :class:`TextSource`.
+    Infinite (or single-pass) stream of packed ``(inputs, targets)`` batches built from a :class:`TextDataset`.
 
     Each item is a whole batch: ``inputs`` and ``targets`` are ``torch.long`` tensors of shape
     ``(batch_size, seq_len)``, ``targets`` being ``inputs`` shifted by one token. Use it with ``batch_size=None``
@@ -220,7 +220,7 @@ class PackedTokenStream(StatefulBatchStream):
 
     def __init__(
         self,
-        source: TextSource,
+        source: TextDataset,
         tokenizer: BaseTokenizer,
         seq_len: int,
         batch_size: int,
@@ -253,27 +253,28 @@ class PackedTokenStream(StatefulBatchStream):
         """Tokenized documents of the shard, ``tokenizer_batch_size`` at a time, with the state after them."""
         resume = self._resume
         epoch = int(resume["epoch"]) if resume else 1
-        position: Optional[Position] = {"file": int(resume["file"]), "block": int(resume["block"])} if resume else None
+        # every shard restarts at the first round after the most advanced document consumed before the restart
+        start_round = int(resume["block"]) // num_shards + 1 if resume else 0
         bos = self.tokenizer.bos_token_id
         while True:
             pending: List[str] = []
             state: Optional[StreamState] = None
-            for documents, block_position in self.source.iter_blocks(shard, num_shards, resume=position):
-                pending.extend(documents)
-                state = {"epoch": epoch, **block_position}
-                while len(pending) >= self.tokenizer_batch_size:
-                    chunk, pending = pending[: self.tokenizer_batch_size], pending[self.tokenizer_batch_size :]
-                    yield self.tokenizer.encode(chunk, prepend=bos), state
+            for document, position in self.source.iter_documents(shard, num_shards, start_round=start_round):
+                pending.append(document)
+                state = {"epoch": epoch, "block": position}
+                if len(pending) >= self.tokenizer_batch_size:
+                    yield self.tokenizer.encode(pending, prepend=bos), state
+                    pending = []
             if pending and state is not None:
                 yield self.tokenizer.encode(pending, prepend=bos), state
             if not self.infinite:
                 return
-            if state is None and position is None:
+            if state is None and start_round == 0:
                 raise RuntimeError(
                     f"Shard {shard} of {num_shards} of {self.source} has no documents: the source has fewer "
-                    "blocks than DDP ranks x dataloader workers."
+                    "documents (or files) than DDP ranks x dataloader workers."
                 )
-            epoch, position = epoch + 1, None
+            epoch, start_round = epoch + 1, 0
 
     def iter_with_state(self) -> Iterator[Tuple[torch.Tensor, torch.Tensor, Dict[str, Any]]]:
         shard, num_shards, worker_id = self.shard_info()

@@ -7,22 +7,20 @@ from typing import List
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
-import tiktoken
 
-from matchcake_opt.tokenizers import TiktokenTokenizer
+from matchcake_opt.datasets.text import TextDataset
+from matchcake_opt.tokenizers import HFTokenizer
+from tests.tiny_lm import ByteTokenizer
 
-BYTE_PATTERN = r"""[\s\S]"""
 
-
-def make_byte_tokenizer() -> TiktokenTokenizer:
+def make_byte_tokenizer() -> HFTokenizer:
     """One token per byte (ids 0-255), BOS = <|endoftext|> = 256: token counts are easy to predict."""
-    encoding = tiktoken.Encoding(
-        name="bytes",
-        pat_str=BYTE_PATTERN,
-        mergeable_ranks={bytes([i]): i for i in range(256)},
-        special_tokens={"<|endoftext|>": 256},
-    )
-    return TiktokenTokenizer(encoding=encoding, num_threads=1)
+    return ByteTokenizer()
+
+
+def jsonl_source(path: Path, **kwargs) -> TextDataset:
+    """A local ``.jsonl`` file (one ``{\"text\": ...}`` document per line) as a text source."""
+    return TextDataset("json", data_files=str(path), **kwargs)
 
 
 def make_documents(n: int, min_len: int = 3, max_len: int = 40) -> List[str]:
@@ -43,7 +41,7 @@ def write_jsonl(path: Path, documents: List[str]) -> Path:
 
 
 @pytest.fixture
-def byte_tokenizer() -> TiktokenTokenizer:
+def byte_tokenizer() -> HFTokenizer:
     return make_byte_tokenizer()
 
 
@@ -58,7 +56,7 @@ def jsonl_corpus(tmp_path) -> Path:
 
 @pytest.fixture
 def parquet_dir(tmp_path) -> Path:
-    """Three train parquet files and one val file, row groups of 5 documents."""
+    """Four parquet files of 20 documents each (80 documents in order), row groups of 5 documents."""
     data_dir = tmp_path / "shards"
     data_dir.mkdir()
     docs = make_documents(80)

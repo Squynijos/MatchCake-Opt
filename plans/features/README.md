@@ -5,10 +5,10 @@ guide lists the files the feature adds, its public API, design choices, tests an
 
 | Guide | Branch (plan PR) | One line |
 |---|---|---|
-| [tokenizers.md](tokenizers.md) | `feat/tokenizers` (PR 1) | `Tokenizer` interface, tiktoken / Hugging Face / nanochat adapters, chat template with loss mask, `token_bytes`. |
-| [text-data.md](text-data.md) | `feat/text-data` (PR 2) | Text sources (ClimbMix shards, HF datasets, local files), BOS best-fit packing, `PretrainDataModule` with DDP/worker sharding and resume state. |
+| [tokenizers.md](tokenizers.md) | `feat/tokenizers` (PR 1) | `BaseTokenizer` interface, `HFTokenizer`, configurable `ChatTemplate` with loss mask, `token_bytes`. |
+| [text-data.md](text-data.md) | `feat/text-data` (PR 2) | `TextDataset` (any dataset via Hugging Face `datasets`), BOS best-fit packing, `PretrainDataModule` with DDP/worker sharding and resume state. |
 | [language-model.md](language-model.md) | `feat/language-model` (PR 3) | `LanguageModel` (loss, bpb, optimizer/scheduler wiring, `init_from`), bits-per-byte metric, `WarmupWarmdownLR`, sampling. |
-| [llm-cli.md](llm-cli.md) | `feat/llm-cli` (PR 4) | `matchcake-opt` LightningCLI with config linking, `SamplingCallback`, example and smoke-test run configs. |
+| [llm-cli.md](llm-cli.md) | `feat/llm-cli` (PR 4) | `matchcake-opt-llm` LightningCLI with config linking, `SamplingCallback`, example and smoke-test run configs. |
 | [fermionic-lm.md](fermionic-lm.md) | `feat/fermionic-lm` (PR 5) | `FermionicLM`, the MatchCake recurrent fermionic circuit reference backbone. |
 | [sft.md](sft.md) | `feat/sft` (PR 6) | Chat tasks (SmolTalk, MMLU, GSM8K, ARC, HumanEval, custom JSON), mixtures, `SFTDataModule` with masked packing, pretrain → SFT flow. |
 | [chat-eval.md](chat-eval.md) | `feat/chat-eval` (PR 7) | Categorical and generative chat evaluation, calculator tool, code sandbox, `ChatEvalCallback` and the `chat-eval` command. |

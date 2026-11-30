@@ -1,29 +1,28 @@
 # Tiny CPU smoke test of the pretraining pipeline: a few optimizer steps on ~500 characters of local text.
 #
-#   matchcake-opt fit --config runs/smoke_cpu.yaml          # run from the repository root
+#   matchcake-opt-llm fit --config runs/smoke_cpu.yaml          # run from the repository root
 #
 # Outputs (resolved config.yaml, fit_metrics.json, samples.jsonl, TensorBoard events, checkpoints/) go to
 # runs/outputs/smoke_cpu/lightning_logs/version_N/.
-# The tokenizer (gpt2) is downloaded once by tiktoken; the tests swap it for an offline byte-level tokenizer.
+# The tokenizer (gpt2) is downloaded once from the Hugging Face Hub; the tests swap it for an offline byte-level tokenizer.
 seed_everything: 42
 
 # Instantiated once, then linked into data.init_args.tokenizer, model.init_args.tokenizer and
 # model.init_args.backbone.init_args.vocab_size (do not set those three in this file).
 tokenizer:
-  class_path: matchcake_opt.tokenizers.TiktokenTokenizer
+  class_path: matchcake_opt.tokenizers.HFTokenizer
   init_args:
-    name: gpt2
-    num_threads: 1
+    name_or_path: openai-community/gpt2
 
 data:
   class_path: matchcake_opt.datamodules.PretrainDataModule
   init_args:
     train_source:
-      class_path: matchcake_opt.datasets.text.TextFiles
-      init_args: {paths: runs/data/smoke_train.txt, separator: "\n"}
+      class_path: matchcake_opt.datasets.text.TextDataset
+      init_args: {path: text, data_files: runs/data/smoke_train.txt}   # "text" builder: one document per line
     val_source:
-      class_path: matchcake_opt.datasets.text.TextFiles
-      init_args: {paths: runs/data/smoke_val.txt, separator: "\n"}
+      class_path: matchcake_opt.datasets.text.TextDataset
+      init_args: {path: text, data_files: runs/data/smoke_val.txt}
     seq_len: 32
     device_batch_size: 2
     # 128 tokens per optimizer step = 2 micro-batches of 2 x 32 tokens: trainer.accumulate_grad_batches is set
@@ -69,7 +68,7 @@ trainer:
       init_args: {logging_interval: step}
     - class_path: lightning.pytorch.callbacks.ModelCheckpoint
       init_args: {every_n_train_steps: 3, save_last: true, save_top_k: -1}
-    - class_path: matchcake_opt.callbacks.SamplingCallback
+    - class_path: matchcake_opt.lightning_callbacks.SamplingCallback
       init_args:
         every_n_steps: 3
         max_new_tokens: 8

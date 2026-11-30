@@ -49,9 +49,9 @@ run config (YAML)
    ▼
 matchcake_opt CLI  (LightningCLI: fit / validate / test / chat-eval)
    │
-   ├── tokenizer      : Tokenizer            (tiktoken | HuggingFace | nanochat dir)
+   ├── tokenizer      : Tokenizer            (HFTokenizer: any Hugging Face tokenizer)
    ├── data           : LightningDataModule  (PretrainDataModule | SFTDataModule)
-   │       └── sources: TextSource / Task    (parquet shards | HF dataset | local files | SmolTalk, MMLU, ...)
+   │       └── sources: TextDataset / Task   (any dataset via `datasets` | SmolTalk, MMLU, ...)
    ├── model          : LanguageModel(BaseModel)
    │       └── backbone: any torch.nn.Module  (the user's fermionic model, ids -> logits)
    │       ├── optimizer   : AdamW (default) | any torch.optim class
@@ -97,20 +97,17 @@ class Tokenizer(Protocol):
     def render_for_completion(self, conv) -> list[int]: ...
 ```
 
-Adapters:
-- `TiktokenTokenizer` — named encodings (`gpt2`, `cl100k_base`, `o200k_base`, ...).
-- `HFTokenizer` — `tokenizers` / `transformers` from a Hub id or a local `tokenizer.json`.
-- `NanochatTokenizer` — a tokenizer directory produced by nanochat's `tok_train.py`.
+Adapter (Q11): `HFTokenizer` — `tokenizers` from a Hub id or a local `tokenizer.json`.
 
-The chat special tokens (`<|user_start|>`, `<|assistant_start|>`, `<|python_start|>`, ...) are added on top of a
-pretrained vocabulary when they are missing, so `vocab_size` grows accordingly and is passed to the model
+The chat markers of the tokenizer's `ChatTemplate` (default `<|user_start|>`, `<|assistant_start|>`,
+`<|python_start|>`, ...; configurable, Q11) are added on top of a pretrained vocabulary when they are missing, so `vocab_size` grows accordingly and is passed to the model
 automatically (config linking, see 3.5).
 
 ### 3.3 Data
 
 **Pretraining** — `PretrainDataModule(tokenizer, train_source, val_source, seq_len, device_batch_size, ...)`:
-- `TextSource` implementations: `ParquetShards` (nanochat's ClimbMix shards, with a download helper),
-  `HFTextDataset` (`datasets`, streaming), `TextFiles` (local `.txt`/`.jsonl`).
+- One source, `TextDataset` (Q12): `datasets.load_dataset` arguments (Hub id, or `parquet` / `json` / `text` with
+  local `data_files`); downloads and caching by `datasets`. The dataset (e.g. ClimbMix) is chosen in the config.
 - `PackedTokenStream` (an `IterableDataset`): tokenizes on the fly and does nanochat's BOS-aligned best-fit
   packing; shards by DDP rank **and** dataloader worker; exposes `state_dict()` so a resumed run continues
   roughly where it stopped (as nanochat does).
@@ -145,13 +142,17 @@ reproducibility.
 # runs/pretrain_example.yaml
 seed_everything: 42
 tokenizer:
-  class_path: matchcake_opt.tokenizers.TiktokenTokenizer
-  init_args: {name: gpt2}
+  class_path: matchcake_opt.tokenizers.HFTokenizer
+  init_args: {name_or_path: openai-community/gpt2}
 data:
   class_path: matchcake_opt.datamodules.PretrainDataModule
   init_args:
-    train_source: {class_path: matchcake_opt.datasets.text.ParquetShards, init_args: {split: train, num_shards: 8}}
-    val_source:   {class_path: matchcake_opt.datasets.text.ParquetShards, init_args: {split: val}}
+    train_source:
+      class_path: matchcake_opt.datasets.text.TextDataset
+      init_args: {path: karpathy/climbmix-400b-shuffle, data_files: "shard_0000[0-7].parquet"}
+    val_source:
+      class_path: matchcake_opt.datasets.text.TextDataset
+      init_args: {path: karpathy/climbmix-400b-shuffle, data_files: shard_06542.parquet}
     seq_len: 256
     device_batch_size: 32
     total_batch_size_tokens: 65536
@@ -180,9 +181,9 @@ trainer:
 Commands:
 
 ```bash
-matchcake-opt fit --config runs/pretrain_example.yaml
-matchcake-opt fit --config runs/sft_example.yaml --model.init_args.init_from checkpoints/pretrain/last.ckpt
-matchcake-opt chat-eval --config runs/sft_example.yaml --ckpt_path checkpoints/sft/last.ckpt --tasks "ARC-Easy|GSM8K"
+matchcake-opt-llm fit --config runs/pretrain_example.yaml
+matchcake-opt-llm fit --config runs/sft_example.yaml --model.init_args.init_from checkpoints/pretrain/last.ckpt
+matchcake-opt-llm chat-eval --config runs/sft_example.yaml --ckpt_path checkpoints/sft/last.ckpt --tasks "ARC-Easy|GSM8K"
 ```
 
 ### 3.6 Evaluation
@@ -193,7 +194,7 @@ matchcake-opt chat-eval --config runs/sft_example.yaml --ckpt_path checkpoints/s
   - Categorical (ARC-Easy, ARC-Challenge, MMLU): argmax over the answer-letter logits.
   - Generative (GSM8K, HumanEval): sampling with `LanguageModel.generate`; GSM8K checks the final number
     (calculator tool calls supported as in nanochat); HumanEval runs the code in a sandboxed subprocess
-    (port of `execution.py`, Linux only).
+    (`generation/code_sandbox.py`, port of nanochat's `execution.py`, Linux only).
   - Runs as a callback during SFT (every N steps, limited number of problems) and as the standalone
     `chat-eval` command.
 - All results are written as JSON next to the checkpoints (same convention as `LightningPipeline`).
@@ -205,23 +206,23 @@ New code follows the existing layout by component type. It goes into an existing
 
 ```
 src/matchcake_opt/
-  tokenizers/      base.py, tiktoken_tokenizer.py, hf_tokenizer.py, nanochat_tokenizer.py, chat_template.py
-  datasets/text/   sources.py (ParquetShards, HFTextDataset, TextFiles), packing.py, download.py
+  tokenizers/      base_tokenizer.py, hf_tokenizer.py, chat_template.py
+  datasets/text/   text_dataset.py (TextDataset), packing.py
   tasks/           common.py, smoltalk.py, mmlu.py, gsm8k.py, arc.py, humaneval.py, custom_json.py
   datamodules/     pretrain_datamodule.py, sft_datamodule.py
   modules/         language_model.py, fermionic_lm.py (reference backbone)
   metrics/         bpb.py
   optim/           schedulers.py
-  generation/      sampling.py, tools.py (calculator), execution.py (sandbox)
-  callbacks/       sampling.py, chat_eval.py
+  generation/      sampling.py, tools.py (calculator), code_sandbox.py (sandbox)
+  lightning_callbacks/ sampling.py, chat_eval.py
   evaluation/      chat_eval.py
-  cli.py           LightningCLI entrypoint (`matchcake-opt` console script)
+  tr_pipeline/llm_cli.py  LLMPipelineCLI (LightningCLI) entrypoint (`matchcake-opt-llm` console script)
 runs/              example configs (pretrain, sft, chat-eval, tiny CPU smoke test)
 ```
 
 ### 3.8 New dependencies
 
-`tiktoken`, `tokenizers`, `datasets`, `pyarrow`, `jsonargparse[signatures]` (for LightningCLI). Optional
+`tokenizers`, `datasets`, `pyarrow`, `jsonargparse[signatures]` (for LightningCLI). Optional
 extra `[wandb]`. nanochat code that is ported keeps its MIT copyright notice in the file header
 (compatible with Apache-2.0).
 
@@ -264,3 +265,7 @@ PRs 2 and 3 are independent and can be reviewed in parallel; PR 5 can start as s
 | Q8 | Optimizer / scheduler in the config | `optimizer` and `lr_scheduler` are constructor arguments of `LanguageModel`, so they live under `model.init_args` (YAML in 3.5 updated), not at the top level of the run config. |
 | Q9 | Reference backbone (PR 5) | `FermionicLM` is a recurrent fermionic (matchgate) circuit (option A) with a mode + mode-pair probability readout. A classical token → rotation-angle embedding and a linear output head are accepted; all sequence modelling (the state carried across tokens) is fermionic. |
 | Q10 | Scope of this round | PRs 1–7 and 9 are implemented. RL (PR 8) is not implemented in this round. |
+| Q11 | Tokenizers | Only `HFTokenizer` (tiktoken and nanochat adapters removed: no direct dependency on nanochat). The chat markers are not a standard: `ChatTemplate` makes them configurable (defaults: nanochat's markers); only the missing ones are added to the vocabulary. |
+| Q12 | Text sources | One class, `TextDataset`, built on `datasets.load_dataset` (Hub id or `parquet` / `json` / `text` builders). No dataset-specific code (the ClimbMix download helper is removed); concrete datasets live in the example configs and the notebook. |
+| Q13 | No fixed components | Pipeline components are generic; concrete values (datasets, files, splits) go in the YAML / notebook examples. Exception kept on purpose: the default prompts of `SamplingCallback` (a simple qualitative check) and the dataset-specific chat tasks. |
+| Q14 | Names | `callbacks/` → `lightning_callbacks/`; `cli.py` → `tr_pipeline/llm_cli.py` with `LLMPipelineCLI` and the `matchcake-opt-llm` command; `generation/execution.py` → `generation/code_sandbox.py`. |

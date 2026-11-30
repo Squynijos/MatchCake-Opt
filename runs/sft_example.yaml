@@ -1,11 +1,11 @@
 # Supervised fine-tuning (SFT) in the style of nanochat's chat_sft.py, starting from a pretraining checkpoint
 # (plan section 3.5):
 #
-#   matchcake-opt fit --config runs/pretrain_example.yaml
-#   matchcake-opt fit --config runs/sft_example.yaml --model.init_args.init_from path/to/pretrain/last.ckpt
-#   matchcake-opt fit --config runs/sft_example.yaml --ckpt_path path/to/sft/last.ckpt          # resume the SFT run
-#   matchcake-opt validate --config runs/sft_example.yaml --ckpt_path path/to/sft/last.ckpt
-#   matchcake-opt chat-eval --config runs/sft_example.yaml --ckpt_path path/to/sft/last.ckpt --tasks "ARC-Easy|GSM8K"
+#   matchcake-opt-llm fit --config runs/pretrain_example.yaml
+#   matchcake-opt-llm fit --config runs/sft_example.yaml --model.init_args.init_from path/to/pretrain/last.ckpt
+#   matchcake-opt-llm fit --config runs/sft_example.yaml --ckpt_path path/to/sft/last.ckpt          # resume the SFT run
+#   matchcake-opt-llm validate --config runs/sft_example.yaml --ckpt_path path/to/sft/last.ckpt
+#   matchcake-opt-llm chat-eval --config runs/sft_example.yaml --ckpt_path path/to/sft/last.ckpt --tasks "ARC-Easy|GSM8K"
 #
 # init_from loads only the backbone weights of the pretraining run (optimizer, scheduler and step counters start
 # fresh). The tokenizer block and the backbone block must be the same as the pretraining config's.
@@ -13,8 +13,8 @@
 seed_everything: 42
 
 tokenizer:
-  class_path: matchcake_opt.tokenizers.TiktokenTokenizer
-  init_args: {name: gpt2}
+  class_path: matchcake_opt.tokenizers.HFTokenizer
+  init_args: {name_or_path: openai-community/gpt2}
 
 data:
   class_path: matchcake_opt.datamodules.SFTDataModule
@@ -77,7 +77,7 @@ trainer:
       init_args: {every_n_train_steps: 200, save_last: true, save_top_k: -1}
     # Per-task chat accuracy every 200 steps and at the last step (nanochat's --chatcore-every, no ChatCORE):
     # all problems of the categorical tasks, 24 of the generative ones; HumanEval is skipped off Linux.
-    - class_path: matchcake_opt.callbacks.ChatEvalCallback
+    - class_path: matchcake_opt.lightning_callbacks.ChatEvalCallback
       init_args:
         every_n_steps: 200
         tasks: ARC-Easy|ARC-Challenge|MMLU|GSM8K|HumanEval

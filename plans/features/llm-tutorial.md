@@ -24,7 +24,7 @@ SFT config), so nothing changed there. The smoke configs (`runs/smoke_cpu.yaml`,
 
 What the pipeline is (nanochat on Lightning, model-agnostic, no classical GPT shipped), the backbone contract
 (`ids (B, T) -> logits (B, T, V)`, `vocab_size` argument from the CLI, optional `generate_step` / `param_groups` /
-`num_flops_per_token` hooks, `FermionicLM` as reference), the three stages with their `matchcake-opt` commands,
+`num_flops_per_token` hooks, `FermionicLM` as reference), the three stages with their `matchcake-opt-llm` commands,
 the config structure (top-level `tokenizer` block linked everywhere; `optimizer` / `lr_scheduler` under
 `model.init_args`), the example configs in `runs/` and a link to the notebook.
 
@@ -32,15 +32,15 @@ the config structure (top-level `tokenizer` block linked everywhere; `optimizer`
 
 `notebooks/llm_pipeline_tutorial.ipynb`, on CPU with tiny settings:
 
-1. **Tokenizer**: `TiktokenTokenizer("gpt2")`, encode / decode, chat special tokens, `render_conversation` (with
+1. **Tokenizer**: `HFTokenizer("openai-community/gpt2")`, encode / decode, chat special tokens, `render_conversation` (with
    the SFT loss mask shown) and `render_for_completion`.
 2. **Backbones**: the contract and optional hooks; `FermionicLM` forward and `generate_step`; `LanguageModel`
    around it. **Own backbone**: a small user-defined `FermionicBigram` module (built from `FermionicLM`'s
    `step_sptms` / `measure` / `head`, memoryless), trained for 20 steps with the Python API
-   (`LanguageModel` + `PretrainDataModule(TextFiles(...))` + `lightning.Trainer`), and the YAML `class_path` to use
+   (`LanguageModel` + `PretrainDataModule(TextDataset(...))` + `lightning.Trainer`), and the YAML `class_path` to use
    it from the CLI.
 3. **Pretraining via the CLI**: the notebook writes a run config (the smoke config with `FermionicLM`, 30 steps)
-   and runs `matchcake_opt.cli.run(["fit", "--config", ...])` on `runs/data/smoke_train.txt`; shows the metrics,
+   and runs `matchcake_opt.tr_pipeline.llm_cli.run(["fit", "--config", ...])` on `runs/data/smoke_train.txt`; shows the metrics,
    the log directory content and `samples.jsonl`.
 4. **Sampling**: `LanguageModel.load_from_checkpoint(last.ckpt)` without arguments, greedy and temperature / top-k
    `generate`.
@@ -67,7 +67,7 @@ It works from `notebooks/` or from the repository root (it changes the working d
 run configs use paths relative to it). Runtime: about 45 s on a laptop CPU with warm caches (`nbconvert --execute`, kernel start included; each
 training run takes a few seconds), plus about 20 s the first time for the ARC-Easy / GSM8K download.
 
-Downloads: the GPT-2 BPE ranks (about 1 MB, `tiktoken` cache) in section 1, and the ARC-Easy / GSM8K test sets
+Downloads: the GPT-2 tokenizer (about 1 MB, Hugging Face cache) in section 1, and the ARC-Easy / GSM8K test sets
 (Hugging Face `datasets` cache) in the last cell of section 6. Everything else is local.
 
 ## Example configs with `FermionicLM`
@@ -75,9 +75,9 @@ Downloads: the GPT-2 BPE ranks (about 1 MB, `tiktoken` cache) in section 1, and 
 `FermionicLM(n_modes=16, n_layers=4, readout="pairs")` with the GPT-2 vocabulary (50265 ids with the chat
 specials) has 28.2M parameters (most of them in the token -> angles table and the 496 -> 50265 head). A forward +
 backward pass at `seq_len: 256` was checked on CPU (batch 4: about 2 s), and the same backbone block was run
-through `matchcake-opt fit` on the smoke config (6 steps, byte tokenizer). The example configs still parse
-(`tests/test_cli/test_cli.py::TestConfigs`, `tests/test_cli/test_sft_cli.py::test_sft_configs_parse`,
-`tests/test_cli/test_chat_eval_cli.py::test_chat_eval_example_config_parses`). They were not run end to end
+through `matchcake-opt-llm fit` on the smoke config (6 steps, byte tokenizer). The example configs still parse
+(`tests/test_tr_pipeline/test_llm_cli.py::TestConfigs`, `tests/test_tr_pipeline/test_llm_cli_sft.py::test_sft_configs_parse`,
+`tests/test_tr_pipeline/test_llm_cli_chat_eval.py::test_chat_eval_example_config_parses`). They were not run end to end
 (ClimbMix / Hub downloads, GPU-sized).
 
 ## Checks

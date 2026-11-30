@@ -136,14 +136,14 @@ matchgate-circuit language model, is provided as a reference backbone.
 chat evaluation (ARC, MMLU, GSM8K with calculator tool calls, HumanEval on Linux):
 
 ```bash
-matchcake-opt fit --config runs/pretrain_example.yaml
-matchcake-opt fit --config runs/sft_example.yaml --model.init_args.init_from path/to/pretrain/last.ckpt
-matchcake-opt chat-eval --config runs/sft_example.yaml --ckpt_path path/to/sft/last.ckpt --tasks "ARC-Easy|GSM8K"
+matchcake-opt-llm fit --config runs/pretrain_example.yaml
+matchcake-opt-llm fit --config runs/sft_example.yaml --model.init_args.init_from path/to/pretrain/last.ckpt
+matchcake-opt-llm chat-eval --config runs/sft_example.yaml --ckpt_path path/to/sft/last.ckpt --tasks "ARC-Easy|GSM8K"
 ```
 
 `validate` / `test --ckpt_path ...` evaluate a checkpoint, `fit --ckpt_path ...` resumes a run, any config value
 can be overridden on the command line, and `--print_config` shows every option. From Python,
-`matchcake_opt.cli.run(["fit", "--config", ...])` runs the same command and returns its metrics.
+`matchcake_opt.tr_pipeline.llm_cli.run(["fit", "--config", ...])` runs the same command and returns its metrics.
 
 **Config structure.** A run config has a top-level `tokenizer` block (instantiated once and linked into the data,
 the model and the backbone's `vocab_size`), `data` (`PretrainDataModule` or `SFTDataModule`), `model` and
@@ -151,7 +151,7 @@ the model and the backbone's `vocab_size`), `data` (`PretrainDataModule` or `SFT
 `model.init_args`** (not top-level):
 
 ```yaml
-tokenizer: {class_path: matchcake_opt.tokenizers.TiktokenTokenizer, init_args: {name: gpt2}}
+tokenizer: {class_path: matchcake_opt.tokenizers.HFTokenizer, init_args: {name_or_path: openai-community/gpt2}}
 data:
   class_path: matchcake_opt.datamodules.PretrainDataModule
   init_args: {train_source: ..., val_source: ..., seq_len: 256, device_batch_size: 32, total_batch_size_tokens: 65536}
@@ -166,7 +166,13 @@ model:
 trainer: {max_steps: 5000, val_check_interval: 2000, check_val_every_n_epoch: null, callbacks: [...]}
 ```
 
-**Example configs** in [`runs/`](runs): `pretrain_example.yaml` (ClimbMix shards, GPT-2 BPE),
+**Data and tokenizer.** Text comes from `matchcake_opt.datasets.text.TextDataset`, a thin wrapper around
+`datasets.load_dataset`: `path` is a Hub dataset id or a builder (`parquet`, `json`, `text`) with local `data_files`,
+so any dataset is selected in the config. Tokenizers are Hugging Face tokenizers (`HFTokenizer`, any Hub id or
+`tokenizer.json`); the chat markers they need (`<|user_start|>`, ...) are set by an optional `chat_template` and only
+added to the vocabulary when missing.
+
+**Example configs** in [`runs/`](runs): `pretrain_example.yaml` (ClimbMix shards streamed from the Hub, GPT-2 tokenizer),
 `sft_example.yaml` (nanochat's SmolTalk + MMLU + GSM8K mixture, chat evaluation every 200 steps) and
 `chat_eval_example.yaml` (all `chat-eval` options); the datasets are downloaded on first use. `smoke_cpu.yaml` and
 `sft_smoke_cpu.yaml` are tiny CPU runs on the local text in `runs/data/` (used by the tests).

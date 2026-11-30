@@ -71,14 +71,14 @@ import torch
 import torch.distributed as dist
 from lightning.pytorch.utilities import rank_zero_info, rank_zero_warn
 
-from ..generation.execution import check_platform, is_supported_platform
+from ..generation.code_sandbox import check_platform, is_supported_platform
 from ..generation.tools import CalculatorTool
 from ..tasks.arc import ARC
 from ..tasks.common import Task
 from ..tasks.gsm8k import GSM8K
 from ..tasks.humaneval import HumanEval
 from ..tasks.mmlu import MMLU
-from ..tokenizers.chat_template import ASSISTANT_END, Conversation
+from ..tokenizers.chat_template import DEFAULT_CHAT_TEMPLATE, Conversation
 
 TaskFactory = Callable[[], Task]
 """Builds an evaluation task (called once per evaluation, so loading stays lazy)."""
@@ -107,7 +107,7 @@ ReduceFn = Callable[[List[int]], List[int]]
 def register_eval_task(name: str, factory: TaskFactory, overwrite: bool = False) -> None:
     """
     Make a task available by name to :func:`run_chat_eval`, the ``chat-eval`` command and
-    :class:`~matchcake_opt.callbacks.ChatEvalCallback`.
+    :class:`~matchcake_opt.lightning_callbacks.ChatEvalCallback`.
 
     :param name: Name used in ``--tasks`` (must not contain ``|``).
     :param factory: Zero-argument callable returning the task, e.g. ``functools.partial(ARC, "ARC-Easy", "validation")``.
@@ -363,7 +363,8 @@ def run_generative_eval(
     generate = getattr(model, "generate", None)
     if not callable(generate):
         raise TypeError(f"Generative evaluation needs a model with a `generate` method, got {type(model).__name__}.")
-    stop_ids = [tokenizer.encode_special(ASSISTANT_END), tokenizer.bos_token_id]
+    template = getattr(tokenizer, "chat_template", DEFAULT_CHAT_TEMPLATE)
+    stop_ids = [tokenizer.encode_special(template.assistant_end), tokenizer.bos_token_id]
     num_problems = num_problems_to_run(task, max_problems)
     max_context = max_prompt_tokens if max_prompt_tokens is not None and max_prompt_tokens > 0 else None
     num_passed = total = num_truncated = 0
@@ -511,7 +512,7 @@ def run_chat_eval(
     :param use_cache: Use the backbone's ``generate_step`` hook when present.
     :param skip_unsupported: Skip (with a warning) tasks that need code execution on a platform without the
         sandbox (HumanEval off Linux) instead of raising
-        :class:`~matchcake_opt.generation.execution.UnsupportedPlatformError`.
+        :class:`~matchcake_opt.generation.code_sandbox.UnsupportedPlatformError`.
     :param verbose: Print one line per task (rank zero).
     :param rank: Rank of this process (default: ``torch.distributed``'s).
     :param world_size: Number of processes (default: ``torch.distributed``'s).

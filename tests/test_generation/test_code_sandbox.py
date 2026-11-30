@@ -4,8 +4,8 @@ import sys
 
 import pytest
 
-from matchcake_opt.generation import execution
-from matchcake_opt.generation.execution import (
+from matchcake_opt.generation import code_sandbox
+from matchcake_opt.generation.code_sandbox import (
     ExecutionResult,
     UnsupportedPlatformError,
     build_sandboxed_program,
@@ -25,7 +25,7 @@ def test_is_supported_platform(platform, supported):
 
 
 def test_raises_off_linux(monkeypatch):
-    monkeypatch.setattr(execution, "is_supported_platform", lambda platform=None: False)
+    monkeypatch.setattr(code_sandbox, "is_supported_platform", lambda platform=None: False)
     with pytest.raises(UnsupportedPlatformError, match="only supported on Linux"):
         execute_code("print(1)")
 
@@ -82,7 +82,7 @@ class TestExecuteCode:
 
 
 def test_invalid_arguments(monkeypatch):
-    monkeypatch.setattr(execution, "is_supported_platform", lambda platform=None: True)
+    monkeypatch.setattr(code_sandbox, "is_supported_platform", lambda platform=None: True)
     with pytest.raises(ValueError):
         execute_code("pass", timeout=0)
     with pytest.raises(ValueError):

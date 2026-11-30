@@ -1,9 +1,9 @@
 # Pretraining run in the style of nanochat's base_train.py (plan section 3.5).
 #
-#   matchcake-opt fit --config runs/pretrain_example.yaml
-#   matchcake-opt fit --config runs/pretrain_example.yaml --ckpt_path path/to/last.ckpt   # resume a run
-#   matchcake-opt validate --config runs/pretrain_example.yaml --ckpt_path path/to/last.ckpt
-#   matchcake-opt test --config runs/pretrain_example.yaml --ckpt_path path/to/last.ckpt   # test_source or val_source
+#   matchcake-opt-llm fit --config runs/pretrain_example.yaml
+#   matchcake-opt-llm fit --config runs/pretrain_example.yaml --ckpt_path path/to/last.ckpt   # resume a run
+#   matchcake-opt-llm validate --config runs/pretrain_example.yaml --ckpt_path path/to/last.ckpt
+#   matchcake-opt-llm test --config runs/pretrain_example.yaml --ckpt_path path/to/last.ckpt   # test_source or val_source
 #
 # Differences with the plan's YAML: `optimizer` and `lr_scheduler` are blocks of model.init_args (they are
 # constructor arguments of LanguageModel), and vocab_size / tokenizer are never written: they are linked from the
@@ -11,17 +11,20 @@
 seed_everything: 42
 
 tokenizer:
-  class_path: matchcake_opt.tokenizers.TiktokenTokenizer
-  init_args: {name: gpt2}
-  # or: matchcake_opt.tokenizers.HFTokenizer        init_args: {name_or_path: openai-community/gpt2}
-  # or: matchcake_opt.tokenizers.NanochatTokenizer  init_args: {tokenizer_dir: ~/.cache/nanochat/tokenizer}
+  class_path: matchcake_opt.tokenizers.HFTokenizer
+  init_args: {name_or_path: openai-community/gpt2}   # any Hub id or local tokenizer.json
 
 data:
   class_path: matchcake_opt.datamodules.PretrainDataModule
   init_args:
-    # ClimbMix shards, downloaded to ~/.cache/nanochat/base_data_climbmix in prepare_data if missing.
-    train_source: {class_path: matchcake_opt.datasets.text.ParquetShards, init_args: {split: train, num_shards: 8}}
-    val_source: {class_path: matchcake_opt.datasets.text.ParquetShards, init_args: {split: val}}
+    # ClimbMix (the dataset nanochat pretrains on), streamed from the Hub: the first 8 shards for training and the
+    # last shard (06542) for validation. Any dataset works: change path / data_files (see TextDataset).
+    train_source:
+      class_path: matchcake_opt.datasets.text.TextDataset
+      init_args: {path: karpathy/climbmix-400b-shuffle, data_files: "shard_0000[0-7].parquet"}
+    val_source:
+      class_path: matchcake_opt.datasets.text.TextDataset
+      init_args: {path: karpathy/climbmix-400b-shuffle, data_files: shard_06542.parquet}
     seq_len: 256
     device_batch_size: 32
     # Tokens per optimizer step over all devices; sets trainer.accumulate_grad_batches
@@ -63,5 +66,5 @@ trainer:
       init_args: {logging_interval: step}
     - class_path: lightning.pytorch.callbacks.ModelCheckpoint
       init_args: {every_n_train_steps: 1000, save_last: true, save_top_k: -1}
-    - class_path: matchcake_opt.callbacks.SamplingCallback
+    - class_path: matchcake_opt.lightning_callbacks.SamplingCallback
       init_args: {every_n_steps: 1000}

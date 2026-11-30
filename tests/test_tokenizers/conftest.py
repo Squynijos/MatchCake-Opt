@@ -1,35 +1,13 @@
 """Small tokenizers built in memory so the tests never need the network."""
 
-from typing import Dict, Optional
-
 import pytest
-import tiktoken
 from tokenizers import Tokenizer, decoders, models, pre_tokenizers, trainers
-
-GPT2_PATTERN = r"""'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+"""
 
 CORPUS = [
     "hello world, hello fermions!",
     "The quick brown fox jumps over the lazy dog.",
     "Matchgates are free-fermion circuits: élégant, rapide, 速い.",
 ] * 20
-
-
-def make_tiktoken_encoding(special_tokens: Optional[Dict[str, int]] = None) -> tiktoken.Encoding:
-    mergeable_ranks = {bytes([i]): i for i in range(256)}
-    mergeable_ranks[b"he"] = 256
-    mergeable_ranks[b"ll"] = 257
-    mergeable_ranks[b"hell"] = 258
-    if special_tokens is None:
-        special_tokens = {"<|endoftext|>": 259}
-    return tiktoken.Encoding(
-        name="tiny", pat_str=GPT2_PATTERN, mergeable_ranks=mergeable_ranks, special_tokens=special_tokens
-    )
-
-
-@pytest.fixture
-def tiny_encoding() -> tiktoken.Encoding:
-    return make_tiktoken_encoding()
 
 
 @pytest.fixture

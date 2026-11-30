@@ -59,3 +59,17 @@ Same commands as `.github/workflows/tests.yml`:
 
 The 6 skipped tests are the HumanEval sandbox execution tests (`skipif(not linux)`): they have not been executed
 anywhere yet and will run for the first time on the Ubuntu CI job. The other notebooks were not re-run (unchanged).
+
+## Changes after the developer review
+
+Applied on this branch after a feature-by-feature review (decisions Q11-Q14 in `plans/nanochat_pipeline.md`):
+
+- Tokenizers: only `HFTokenizer`; `TiktokenTokenizer`, `NanochatTokenizer` and the `tiktoken` dependency removed;
+  chat markers configurable with `ChatTemplate`.
+- Text data: one `TextDataset` on `datasets.load_dataset` replaces `ParquetShards`, `HFTextDataset`, `TextFiles` and
+  the ClimbMix download helper; ClimbMix values moved to the example configs. Resume state is `{"epoch", "block"}`.
+- Renames: `callbacks/` -> `lightning_callbacks/`; `cli.py` -> `tr_pipeline/llm_cli.py` (`LLMPipelineCLI`,
+  `matchcake-opt-llm`); `generation/execution.py` -> `generation/code_sandbox.py`; CLI tests moved to
+  `tests/test_tr_pipeline/`.
+- Checks: 554 passed, 6 skipped (Linux-only sandbox) on Windows; black, isort, `mypy src tests` clean; the tutorial
+  notebook re-executed with nbmake (about 1 min, needs network for the GPT-2 tokenizer and ARC / GSM8K).

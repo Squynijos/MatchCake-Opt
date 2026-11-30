@@ -1,5 +1,5 @@
 """
-End-to-end tests of the ``matchcake-opt`` LightningCLI: smoke ``fit`` on a few hundred characters of local text
+End-to-end tests of the ``matchcake-opt-llm`` LightningCLI: smoke ``fit`` on a few hundred characters of local text
 with the test-only backbone and byte tokenizer, then ``validate`` / ``test`` / resume from its checkpoint.
 """
 
@@ -11,13 +11,13 @@ from typing import Any, Dict, List, Optional
 import pytest
 import torch
 
-from matchcake_opt.cli import (
-    MatchCakeOptCLI,
+from matchcake_opt.modules import LanguageModel
+from matchcake_opt.tr_pipeline.llm_cli import (
+    LLMPipelineCLI,
     metrics_to_floats,
     run,
     tokenizer_vocab_size,
 )
-from matchcake_opt.modules import LanguageModel
 from tests.tiny_lm import ByteTokenizer, TinyLM
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -35,9 +35,9 @@ def smoke_args(subcommand: str, root: Path, *extra: str) -> List[str]:
         str(SMOKE_CONFIG),
         "--tokenizer",
         "tests.tiny_lm.ByteTokenizer",
-        "--data.init_args.train_source.init_args.paths",
+        "--data.init_args.train_source.init_args.data_files",
         str(TRAIN_TEXT),
-        "--data.init_args.val_source.init_args.paths",
+        "--data.init_args.val_source.init_args.data_files",
         str(VAL_TEXT),
         "--trainer.default_root_dir",
         str(root),
@@ -45,16 +45,16 @@ def smoke_args(subcommand: str, root: Path, *extra: str) -> List[str]:
     ]
 
 
-def run_dir(cli: MatchCakeOptCLI) -> Path:
+def run_dir(cli: LLMPipelineCLI) -> Path:
     assert cli.trainer.log_dir is not None
     return Path(cli.trainer.log_dir)
 
 
 @pytest.fixture(scope="module")
-def fitted(tmp_path_factory) -> MatchCakeOptCLI:
+def fitted(tmp_path_factory) -> LLMPipelineCLI:
     """One smoke ``fit`` shared by the tests of this module (6 optimizer steps, 2 micro-batches each)."""
     root = tmp_path_factory.mktemp("smoke")
-    return MatchCakeOptCLI(args=smoke_args("fit", root))
+    return LLMPipelineCLI(args=smoke_args("fit", root))
 
 
 def test_smoke_text_is_a_few_hundred_characters():
@@ -152,7 +152,7 @@ class TestFromCheckpoint:
 
     def test_resume_fit(self, fitted, tmp_path):
         ckpt = run_dir(fitted) / "checkpoints" / "last.ckpt"
-        cli = MatchCakeOptCLI(args=smoke_args("fit", tmp_path, "--ckpt_path", str(ckpt), "--trainer.max_steps", "8"))
+        cli = LLMPipelineCLI(args=smoke_args("fit", tmp_path, "--ckpt_path", str(ckpt), "--trainer.max_steps", "8"))
         assert cli.metrics["global_step"] == 8
         assert cli.trainer.lr_scheduler_configs[0].scheduler.total_steps == 6  # restored with the scheduler state
 
@@ -161,7 +161,7 @@ class TestConfigs:
     @pytest.mark.parametrize("config", ["smoke_cpu.yaml", "pretrain_example.yaml"])
     def test_example_config_parses(self, config, capsys):
         with pytest.raises(SystemExit) as info:
-            MatchCakeOptCLI(args=["fit", "--config", str(RUNS / config), "--print_config"])
+            LLMPipelineCLI(args=["fit", "--config", str(RUNS / config), "--print_config"])
         assert info.value.code in (0, None)
         printed = capsys.readouterr().out
         assert "matchcake_opt.modules.LanguageModel" in printed
@@ -169,21 +169,21 @@ class TestConfigs:
 
     def test_top_level_optimizer_is_not_accepted(self, tmp_path):
         with pytest.raises(SystemExit) as info:
-            MatchCakeOptCLI(args=smoke_args("fit", tmp_path, "--optimizer", "torch.optim.SGD"))
+            LLMPipelineCLI(args=smoke_args("fit", tmp_path, "--optimizer", "torch.optim.SGD"))
         assert info.value.code not in (0, None)
 
     def test_tokenizer_is_required(self, tmp_path):
         args = [a for a in smoke_args("fit", tmp_path) if a not in ("--tokenizer", "tests.tiny_lm.ByteTokenizer")]
         with pytest.raises(SystemExit) as info:
-            MatchCakeOptCLI(args=args + ["--tokenizer", "null"])
+            LLMPipelineCLI(args=args + ["--tokenizer", "null"])
         assert info.value.code not in (0, None)
 
     def test_subcommands(self):
-        assert set(MatchCakeOptCLI.subcommands()) == {"fit", "validate", "test"}
-        assert MatchCakeOptCLI.extra_subcommands() == {"chat-eval": {"model", "datamodule"}}
+        assert set(LLMPipelineCLI.subcommands()) == {"fit", "validate", "test"}
+        assert LLMPipelineCLI.extra_subcommands() == {"chat-eval": {"model", "datamodule"}}
 
 
-class DummyEvalCLI(MatchCakeOptCLI):
+class DummyEvalCLI(LLMPipelineCLI):
     """A CLI with an extra subcommand, the way ``chat-eval`` is meant to be added."""
 
     calls: List[Dict[str, Any]] = []
@@ -225,7 +225,7 @@ def test_metrics_to_floats():
 def test_main_puts_cwd_on_path(monkeypatch, tmp_path):
     import sys
 
-    from matchcake_opt import cli
+    from matchcake_opt.tr_pipeline import llm_cli as cli
 
     seen = {}
 
@@ -236,7 +236,7 @@ def test_main_puts_cwd_on_path(monkeypatch, tmp_path):
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(sys, "path", [p for p in sys.path if p not in ("", str(tmp_path))])
-    monkeypatch.setattr(cli, "MatchCakeOptCLI", FakeCLI)
+    monkeypatch.setattr(cli, "LLMPipelineCLI", FakeCLI)
     cli.main(["fit", "--help"])
     assert seen["args"] == ["fit", "--help"]
     assert seen["path"][0] == str(tmp_path)

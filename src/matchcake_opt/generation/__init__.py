@@ -3,7 +3,7 @@ Text generation helpers for the language-model pipeline: next-token sampling, th
 sampling chat answers, and the sandbox that runs generated code (HumanEval).
 """
 
-from .execution import (
+from .code_sandbox import (
     ExecutionResult,
     UnsupportedPlatformError,
     execute_code,

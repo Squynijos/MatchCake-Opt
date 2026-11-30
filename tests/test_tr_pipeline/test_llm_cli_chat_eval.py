@@ -1,6 +1,6 @@
 """
 End-to-end pretraining -> SFT -> chat evaluation on CPU, offline (plan section 3.9): the smoke pretraining run, then
-the SFT smoke run from its checkpoint with a :class:`ChatEvalCallback`, then ``matchcake-opt chat-eval`` on 2
+the SFT smoke run from its checkpoint with a :class:`ChatEvalCallback`, then ``matchcake-opt-llm chat-eval`` on 2
 problems of ARC-Easy (categorical) and GSM8K (generative). ``datasets.load_dataset`` serves the tiny fake Hub
 datasets of ``tests/fake_hub.py``.
 """
@@ -13,13 +13,13 @@ import pytest
 import torch
 import yaml
 
-from matchcake_opt.callbacks import ChatEvalCallback
-from matchcake_opt.cli import MatchCakeOptCLI, run
 from matchcake_opt.evaluation import run_chat_eval
+from matchcake_opt.lightning_callbacks import ChatEvalCallback
 from matchcake_opt.modules import LanguageModel
+from matchcake_opt.tr_pipeline.llm_cli import LLMPipelineCLI, run
 from tests.fake_hub import FakeHub
-from tests.test_cli.test_cli import run_dir, smoke_args
-from tests.test_cli.test_sft_cli import RUNS, sft_args
+from tests.test_tr_pipeline.test_llm_cli import run_dir, smoke_args
+from tests.test_tr_pipeline.test_llm_cli_sft import RUNS, sft_args
 
 TASKS = "ARC-Easy|GSM8K"
 
@@ -36,17 +36,17 @@ def hub():
 
 @pytest.fixture(scope="module")
 def pretrain_ckpt(tmp_path_factory) -> Path:
-    cli = MatchCakeOptCLI(args=smoke_args("fit", tmp_path_factory.mktemp("pretrain")))
+    cli = LLMPipelineCLI(args=smoke_args("fit", tmp_path_factory.mktemp("pretrain")))
     return run_dir(cli) / "checkpoints" / "last.ckpt"
 
 
 @pytest.fixture(scope="module")
-def sft(tmp_path_factory, pretrain_ckpt, hub) -> MatchCakeOptCLI:
+def sft(tmp_path_factory, pretrain_ckpt, hub) -> LLMPipelineCLI:
     """SFT smoke run (4 optimizer steps) with a chat evaluation every 2 steps on 2 problems per task."""
     callbacks = [
         {"class_path": "lightning.pytorch.callbacks.ModelCheckpoint", "init_args": {"save_last": True}},
         {
-            "class_path": "matchcake_opt.callbacks.ChatEvalCallback",
+            "class_path": "matchcake_opt.lightning_callbacks.ChatEvalCallback",
             "init_args": {
                 "every_n_steps": 2,
                 "tasks": TASKS,
@@ -56,7 +56,7 @@ def sft(tmp_path_factory, pretrain_ckpt, hub) -> MatchCakeOptCLI:
             },
         },
     ]
-    return MatchCakeOptCLI(
+    return LLMPipelineCLI(
         args=sft_args(
             "fit",
             tmp_path_factory.mktemp("sft"),
@@ -77,7 +77,7 @@ def sft_ckpt(sft, tmp_path_factory) -> Path:
 
 
 @pytest.fixture(scope="module")
-def evaluated(sft_ckpt, tmp_path_factory, hub) -> MatchCakeOptCLI:
+def evaluated(sft_ckpt, tmp_path_factory, hub) -> LLMPipelineCLI:
     args = sft_args(
         "chat-eval",
         tmp_path_factory.mktemp("chat_eval"),
@@ -90,7 +90,7 @@ def evaluated(sft_ckpt, tmp_path_factory, hub) -> MatchCakeOptCLI:
         "--max_new_tokens",
         "8",
     )
-    return MatchCakeOptCLI(args=args)
+    return LLMPipelineCLI(args=args)
 
 
 class TestCallbackDuringSFT:
@@ -168,12 +168,12 @@ class TestChatEvalCommand:
 
     def test_unknown_task(self, sft_ckpt, tmp_path):
         with pytest.raises(ValueError, match="Unknown"):
-            MatchCakeOptCLI(args=sft_args("chat-eval", tmp_path, "--ckpt_path", str(sft_ckpt), "--tasks", "Nope"))
+            LLMPipelineCLI(args=sft_args("chat-eval", tmp_path, "--ckpt_path", str(sft_ckpt), "--tasks", "Nope"))
 
 
 def test_chat_eval_help(capsys):
     with pytest.raises(SystemExit):
-        MatchCakeOptCLI(args=["chat-eval", "--help"])
+        LLMPipelineCLI(args=["chat-eval", "--help"])
     out = capsys.readouterr().out
     for option in ("--tasks", "--ckpt_path", "--max_problems", "--seq_len", "--num_samples", "--results_path"):
         assert option in out
@@ -181,7 +181,7 @@ def test_chat_eval_help(capsys):
 
 def test_chat_eval_example_config_parses(capsys):
     with pytest.raises(SystemExit) as info:
-        MatchCakeOptCLI(
+        LLMPipelineCLI(
             args=[
                 "chat-eval",
                 "--config",
@@ -195,4 +195,4 @@ def test_chat_eval_example_config_parses(capsys):
     printed = yaml.safe_load(capsys.readouterr().out)
     assert printed["tasks"] == "ARC-Easy|ARC-Challenge|MMLU|GSM8K|HumanEval"
     callbacks = [c["class_path"] for c in printed["trainer"]["callbacks"]]
-    assert "matchcake_opt.callbacks.ChatEvalCallback" in callbacks
+    assert "matchcake_opt.lightning_callbacks.ChatEvalCallback" in callbacks

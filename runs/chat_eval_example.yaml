@@ -1,9 +1,9 @@
 # Options of the chat evaluation (nanochat's scripts/chat_eval.py), used on top of the SFT run config:
 #
-#   matchcake-opt chat-eval --config runs/sft_example.yaml --config runs/chat_eval_example.yaml \
+#   matchcake-opt-llm chat-eval --config runs/sft_example.yaml --config runs/chat_eval_example.yaml \
 #       --ckpt_path path/to/sft/last.ckpt
-#   matchcake-opt chat-eval --config runs/sft_example.yaml --ckpt_path path/to/sft/last.ckpt --tasks "ARC-Easy|GSM8K"
-#   torchrun --nproc_per_node 8 -m matchcake_opt.cli chat-eval --config ... # problems sharded across processes
+#   matchcake-opt-llm chat-eval --config runs/sft_example.yaml --ckpt_path path/to/sft/last.ckpt --tasks "ARC-Easy|GSM8K"
+#   torchrun --nproc_per_node 8 -m matchcake_opt.tr_pipeline.llm_cli chat-eval --config ... # problems sharded across processes
 #
 # The tokenizer, model and data blocks come from the SFT config (the checkpoint's hyperparameters rebuild the
 # model). Results: chat_eval_<ckpt name>.json next to the checkpoint and chat_eval_metrics.json in the log directory.
