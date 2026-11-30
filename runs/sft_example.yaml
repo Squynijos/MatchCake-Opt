@@ -1,0 +1,76 @@
+# Supervised fine-tuning (SFT) in the style of nanochat's chat_sft.py, starting from a pretraining checkpoint
+# (plan section 3.5):
+#
+#   matchcake-opt fit --config runs/pretrain_example.yaml
+#   matchcake-opt fit --config runs/sft_example.yaml --model.init_args.init_from path/to/pretrain/last.ckpt
+#   matchcake-opt fit --config runs/sft_example.yaml --ckpt_path path/to/sft/last.ckpt          # resume the SFT run
+#   matchcake-opt validate --config runs/sft_example.yaml --ckpt_path path/to/sft/last.ckpt
+#
+# init_from loads only the backbone weights of the pretraining run (optimizer, scheduler and step counters start
+# fresh). The tokenizer block and the backbone block must be the same as the pretraining config's.
+# The Hub datasets (SmolTalk, MMLU, GSM8K) are downloaded by `datasets` in prepare_data (Hugging Face cache).
+seed_everything: 42
+
+tokenizer:
+  class_path: matchcake_opt.tokenizers.TiktokenTokenizer
+  init_args: {name: gpt2}
+
+data:
+  class_path: matchcake_opt.datamodules.SFTDataModule
+  init_args:
+    # nanochat's mixture: SmolTalk + 3 epochs of MMLU auxiliary_train + 4 epochs of GSM8K, shuffled together
+    # (a list of tasks is a TaskMixture; a task given several times is oversampled).
+    train_tasks:
+      - {class_path: matchcake_opt.tasks.SmolTalk, init_args: {split: train}}            # 460K conversations
+      - &mmlu_train {class_path: matchcake_opt.tasks.MMLU, init_args: {subset: all, split: auxiliary_train}}
+      - *mmlu_train
+      - *mmlu_train
+      - &gsm8k_train {class_path: matchcake_opt.tasks.GSM8K, init_args: {subset: main, split: train}}
+      - *gsm8k_train
+      - *gsm8k_train
+      - *gsm8k_train
+      # local data, e.g. identity conversations:
+      # - {class_path: matchcake_opt.tasks.CustomJSONConversations, init_args: {path: data/identity.jsonl}}
+    val_tasks:
+      - {class_path: matchcake_opt.tasks.SmolTalk, init_args: {split: test}}             # 24K conversations
+      - {class_path: matchcake_opt.tasks.MMLU, init_args: {subset: all, split: test, stop: 5200}}
+      - {class_path: matchcake_opt.tasks.GSM8K, init_args: {subset: main, split: test, stop: 420}}
+    seq_len: 256
+    device_batch_size: 32
+    # Tokens per optimizer step over all devices (padding included); sets trainer.accumulate_grad_batches.
+    total_batch_size_tokens: 65536
+    num_workers: 2
+    pin_memory: true
+
+model:
+  class_path: matchcake_opt.modules.LanguageModel
+  init_args:
+    backbone:
+      # Must be the pretraining run's backbone block (see runs/pretrain_example.yaml).
+      class_path: tests.tiny_lm.TinyLM
+      init_args: {n_embd: 64}
+    init_from: null                # the pretraining checkpoint, usually given on the command line
+    optimizer:
+      class_path: torch.optim.AdamW
+      init_args: {lr: 8.0e-4, weight_decay: 0.0}   # nanochat: init_lr_frac 0.8 x the pretraining LR, no weight decay
+    lr_scheduler:
+      class_path: matchcake_opt.optim.WarmupWarmdownLR
+      init_args: {warmup_steps: 0, warmdown_ratio: 0.5, final_lr_frac: 0.0}   # nanochat's SFT schedule
+    compile: false
+
+trainer:
+  accelerator: auto
+  devices: 1
+  precision: 32-true
+  default_root_dir: runs/outputs/sft_example
+  # nanochat trains SFT for one epoch of the mixture; here the length is explicit (optimizer steps).
+  max_steps: 1000
+  val_check_interval: 1600         # micro-batches: every 200 optimizer steps with 8 accumulation steps
+  check_val_every_n_epoch: null
+  limit_val_batches: 40
+  log_every_n_steps: 10
+  callbacks:
+    - class_path: lightning.pytorch.callbacks.LearningRateMonitor
+      init_args: {logging_interval: step}
+    - class_path: lightning.pytorch.callbacks.ModelCheckpoint
+      init_args: {every_n_train_steps: 200, save_last: true, save_top_k: -1}

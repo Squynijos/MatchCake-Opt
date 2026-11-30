@@ -170,7 +170,9 @@ class MatchCakeOptCLI(LightningCLI):
 
         ``LightningCLI`` passes them as flat ``init_args`` with a ``_class_path`` key, which a subclass-mode
         ``model`` rejects; here they are given as a ``class_path`` / ``init_args`` block, without the values that
-        come from config links (``tokenizer``, the backbone's ``vocab_size``).
+        come from config links (``tokenizer``, the backbone's ``vocab_size``). ``init_from`` is set to ``None``: the
+        checkpoint already holds the weights, so the previous stage's checkpoint (e.g. the pretraining run an SFT
+        run started from) is not read again.
         """
         if not self.config.get("subcommand"):
             return
@@ -189,6 +191,7 @@ class MatchCakeOptCLI(LightningCLI):
             backbone = {**backbone, "init_args": dict(backbone["init_args"])}
             backbone["init_args"].pop("vocab_size", None)
             hparams["backbone"] = backbone
+        hparams["init_from"] = None
         model = {"class_path": class_path, "init_args": hparams}
         try:
             self.config = self.parser.parse_object({self.config.subcommand: {"model": model}}, self.config)
