@@ -57,7 +57,8 @@ def take(iterator, n):
 
 def row_documents(tokenizer, row: torch.Tensor) -> List[str]:
     """Split a packed row on BOS and decode every piece."""
-    pieces, current = [], []
+    pieces: List[List[int]] = []
+    current: List[int] = []
     for token in row.tolist():
         if token == tokenizer.bos_token_id:
             if current:
