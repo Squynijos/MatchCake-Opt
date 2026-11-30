@@ -353,6 +353,36 @@ class TestTraining:
         assert scheduler.last_epoch == 8
         assert trainer.optimizers[0].param_groups[0]["lr"] == pytest.approx(1e-3)
 
+    def test_resume_with_larger_max_steps_extends_the_schedule(self, tmp_path):
+        def make_model():
+            return LanguageModel(
+                TinyLM(VOCAB_SIZE),
+                optimizer=functools.partial(torch.optim.AdamW, lr=1e-2),
+                lr_scheduler=functools.partial(WarmupWarmdownLR, warmup_steps=0, warmdown_ratio=0.5, final_lr_frac=0.1),
+            )
+
+        first = make_trainer(tmp_path, max_steps=4)
+        first.fit(make_model(), train_dataloaders=make_loader(n_rows=40))
+        path = tmp_path / "first.ckpt"
+        first.save_checkpoint(path)
+
+        resumed = make_trainer(tmp_path, max_steps=20)
+        resumed.fit(make_model(), train_dataloaders=make_loader(n_rows=40), ckpt_path=path)
+        scheduler = resumed.lr_scheduler_configs[0].scheduler
+        assert scheduler.total_steps == 20  # not the 4 steps restored from the checkpoint
+        assert scheduler.last_epoch == 20
+        assert resumed.optimizers[0].param_groups[0]["lr"] == pytest.approx(1e-3)
+
+    def test_explicit_total_steps_are_kept(self, tmp_path):
+        model = LanguageModel(
+            TinyLM(VOCAB_SIZE),
+            optimizer=functools.partial(torch.optim.AdamW, lr=1e-2),
+            lr_scheduler=functools.partial(WarmupWarmdownLR, warmup_steps=0, total_steps=50),
+        )
+        trainer = make_trainer(tmp_path, max_steps=3)
+        trainer.fit(model, train_dataloaders=make_loader(n_rows=40))
+        assert trainer.lr_scheduler_configs[0].scheduler.total_steps == 50
+
     def test_loss_decreases(self, tmp_path):
         torch.manual_seed(0)
         tokens = torch.arange(9).repeat(32, 1) % VOCAB_SIZE  # a fully predictable sequence

@@ -75,8 +75,10 @@ class BitsPerByte(Metric):
         if token_bytes.ndim != 1:
             raise ValueError(f"token_bytes must be 1D (vocab_size,), got shape {tuple(token_bytes.shape)}.")
         self.ignore_index = ignore_index
-        # Not a state: a constant lookup table that follows the metric's device but is not saved nor synced.
-        self.register_buffer("token_bytes", token_bytes.to(torch.int64), persistent=False)
+        # A constant lookup table, deliberately neither a state nor a buffer: a module buffer would be broadcast by
+        # DDP on every forward pass (and can deadlock when ranks run different numbers of validation batches).
+        # It is copied to the targets' device on first use.
+        self.token_bytes = token_bytes.to(torch.int64)
         self.add_state("total_nats", default=torch.tensor(0.0, dtype=torch.float32), dist_reduce_fx="sum")
         self.add_state("total_bytes", default=torch.tensor(0, dtype=torch.int64), dist_reduce_fx="sum")
 
@@ -95,6 +97,8 @@ class BitsPerByte(Metric):
         targets = targets.reshape(-1)
         valid = (targets >= 0) & (targets != self.ignore_index)
         safe_targets = torch.where(valid, targets, torch.zeros_like(targets))
+        if self.token_bytes.device != targets.device:
+            self.token_bytes = self.token_bytes.to(targets.device)
         num_bytes = torch.where(valid, self.token_bytes[safe_targets], torch.zeros_like(safe_targets))
         counted = num_bytes > 0
         # torch.where (not a product) so that a nan/inf loss on an excluded position cannot leak into the sum.

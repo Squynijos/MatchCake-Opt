@@ -34,7 +34,6 @@ dependencies = [
     "torch-geometric>=2.7.0",
     "tokenizers>=0.21.0",
     "datasets>=3.0.0",
-    "pyarrow>=17.0.0",
     "jsonargparse[signatures]>=4.27.7",
 ]
 dynamic = ["readme"]
@@ -45,6 +44,7 @@ matchcake-opt-llm = "matchcake_opt.tr_pipeline.llm_cli:main"
 [dependency-groups]
 dev = [
     "pytest-cov>=6.1.1,<7",
+    "pyarrow>=17.0.0",  # parquet fixtures of the tests (installed with `datasets` anyway)
     "pytest-json-report>=1.5.0,<2",
     "pytest>=8.3.5,<9",
     "docutils>=0.18.1,<0.20",

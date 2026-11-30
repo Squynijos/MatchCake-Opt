@@ -394,7 +394,13 @@ class LLMPipelineCLI(LightningCLI):
 
 
 def _distributed_rank() -> int:
-    return dist.get_rank() if dist.is_available() and dist.is_initialized() else 0
+    """
+    Global rank of this process: from ``torch.distributed`` when initialized, else from ``torchrun``'s ``RANK``
+    variable (``chat-eval`` destroys its process group before the metrics are saved), else 0.
+    """
+    if dist.is_available() and dist.is_initialized():
+        return dist.get_rank()
+    return int(os.environ.get("RANK", "0"))
 
 
 def _distributed_world_size() -> int:

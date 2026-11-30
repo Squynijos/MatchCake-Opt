@@ -21,10 +21,15 @@ class TextDataset:
     - a Hub dataset id (``"karpathy/climbmix-400b-shuffle"``, ``"HuggingFaceFW/fineweb-edu"``, ...);
     - ``"parquet"``, ``"json"`` (``.jsonl`` files) or ``"text"`` (``.txt`` files) with local ``data_files``.
 
-    Sharding (DDP ranks x DataLoader workers) uses ``datasets.distributed.split_dataset_by_node``: whole files per
-    shard when the number of files is a multiple of the number of shards, otherwise every shard keeps one document
-    out of ``num_shards``. Shard ``s`` of ``n`` numbers its documents with the global position ``r * n + s``
-    (``r``: index of the document within the shard), which is what the packing streams save to resume.
+    Sharding (DDP ranks x DataLoader workers) uses ``datasets.distributed.split_dataset_by_node``:
+
+    - streamed (``streaming=True``): whole files per shard when the number of files is a multiple of the number of
+      shards, otherwise every shard keeps one document out of ``num_shards``;
+    - not streamed (``streaming=False``): every shard gets a contiguous block of documents.
+
+    Shard ``s`` of ``n`` gives its ``r``-th document the position ``r * n + s``, which is what the packing streams
+    save to resume: only the round ``r`` is used, so resuming is correct in every case (the position is not the
+    index of the document in the dataset).
 
     Example config (ClimbMix: the first 8 train shards; its last shard, 6542, is the validation split)::
 

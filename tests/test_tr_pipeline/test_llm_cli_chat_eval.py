@@ -196,3 +196,22 @@ def test_chat_eval_example_config_parses(capsys):
     assert printed["tasks"] == "ARC-Easy|ARC-Challenge|MMLU|GSM8K|HumanEval"
     callbacks = [c["class_path"] for c in printed["trainer"]["callbacks"]]
     assert "matchcake_opt.lightning_callbacks.ChatEvalCallback" in callbacks
+
+
+def test_only_rank_zero_saves_metrics_after_the_group_is_destroyed(monkeypatch, tmp_path):
+    """Under torchrun, chat-eval destroys its process group before the metrics are saved: RANK still decides."""
+    from types import SimpleNamespace
+
+    from matchcake_opt.tr_pipeline import llm_cli
+
+    cli = SimpleNamespace(
+        trainer=SimpleNamespace(log_dir=str(tmp_path), is_global_zero=True),
+        metrics={"x": 1.0},
+        METRICS_FILENAME=llm_cli.LLMPipelineCLI.METRICS_FILENAME,
+        _method_name=llm_cli.LLMPipelineCLI._method_name,
+    )
+    monkeypatch.setenv("RANK", "1")
+    assert llm_cli.LLMPipelineCLI.save_metrics(cli, "chat-eval") is None
+    assert not list(tmp_path.iterdir())
+    monkeypatch.setenv("RANK", "0")
+    assert llm_cli.LLMPipelineCLI.save_metrics(cli, "chat-eval") is not None

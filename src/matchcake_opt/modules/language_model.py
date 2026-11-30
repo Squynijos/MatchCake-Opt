@@ -151,8 +151,10 @@ class LanguageModel(BaseModel):
         self._param_groups_kwargs = dict(param_groups_kwargs or {})
         self._peak_flops = peak_flops
         self._last_train_batch_end: Optional[float] = None
-        self.train_loss = torch.nn.CrossEntropyLoss(ignore_index=self.IGNORE_INDEX)
-        self.val_loss = torch.nn.CrossEntropyLoss(ignore_index=self.IGNORE_INDEX)
+        self._total_steps_from_trainer = False
+        # bpb is an evaluation metric only (as in nanochat): BaseModel's template and train copies are never used.
+        self._metrics = MetricCollection({})
+        self.train_metrics = MetricCollection({}, prefix="train_")
 
         if init_from is not None:
             self.load_backbone_weights(init_from)
@@ -241,6 +243,18 @@ class LanguageModel(BaseModel):
                 metrics.update(token_losses, targets)
         return loss
 
+    def on_train_start(self) -> None:
+        # When resuming (`ckpt_path`), Lightning restores the scheduler state *after* `configure_optimizers`, which
+        # brings back the total number of steps of the previous run. If that total came from the trainer, use the
+        # current `max_steps` again (e.g. a run resumed with a larger `max_steps` gets a longer schedule).
+        if not self._total_steps_from_trainer:
+            return
+        total_steps = self.total_training_steps()
+        for config in self.trainer.lr_scheduler_configs:
+            scheduler = config.scheduler
+            if hasattr(scheduler, "set_total_steps") and getattr(scheduler, "total_steps", None) != total_steps:
+                scheduler.set_total_steps(total_steps)
+
     def on_train_epoch_start(self) -> None:
         self._last_train_batch_end = None
 
@@ -284,7 +298,10 @@ class LanguageModel(BaseModel):
         if self._lr_scheduler is None:
             return optimizer
         scheduler = self._lr_scheduler(optimizer)
-        if getattr(scheduler, "total_steps", 0) is None and hasattr(scheduler, "set_total_steps"):
+        self._total_steps_from_trainer = getattr(scheduler, "total_steps", 0) is None and hasattr(
+            scheduler, "set_total_steps"
+        )
+        if self._total_steps_from_trainer:
             scheduler.set_total_steps(self.total_training_steps())
         return {
             "optimizer": optimizer,

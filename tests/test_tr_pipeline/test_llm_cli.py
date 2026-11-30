@@ -154,7 +154,7 @@ class TestFromCheckpoint:
         ckpt = run_dir(fitted) / "checkpoints" / "last.ckpt"
         cli = LLMPipelineCLI(args=smoke_args("fit", tmp_path, "--ckpt_path", str(ckpt), "--trainer.max_steps", "8"))
         assert cli.metrics["global_step"] == 8
-        assert cli.trainer.lr_scheduler_configs[0].scheduler.total_steps == 6  # restored with the scheduler state
+        assert cli.trainer.lr_scheduler_configs[0].scheduler.total_steps == 8  # the new max_steps, not the 6 restored
 
 
 class TestConfigs:
