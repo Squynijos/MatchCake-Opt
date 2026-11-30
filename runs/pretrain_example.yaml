@@ -34,12 +34,11 @@ model:
   class_path: matchcake_opt.modules.LanguageModel
   init_args:
     backbone:
-      # Placeholder: the test-only classical backbone. Use your fermionic model (it must accept a `vocab_size`
-      # constructor argument, filled in from the tokenizer), e.g. the reference backbone of PR 5:
-      #   class_path: matchcake_opt.modules.FermionicLM
-      #   init_args: {n_modes: 16, n_layers: 4}
-      class_path: tests.tiny_lm.TinyLM
-      init_args: {n_embd: 64}
+      # The fermionic reference backbone (vocab_size is filled in from the tokenizer). Any module with
+      # forward(ids (B, T)) -> logits (B, T, V) and a `vocab_size` argument works, e.g. your own model:
+      #   class_path: my_project.models.MyFermionicLM      # importable from the directory the command runs in
+      class_path: matchcake_opt.modules.FermionicLM
+      init_args: {n_modes: 16, n_layers: 4, readout: pairs}
     optimizer:
       class_path: torch.optim.AdamW
       init_args: {lr: 1.0e-3, weight_decay: 0.0}

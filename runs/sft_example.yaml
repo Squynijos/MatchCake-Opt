@@ -48,8 +48,8 @@ model:
   init_args:
     backbone:
       # Must be the pretraining run's backbone block (see runs/pretrain_example.yaml).
-      class_path: tests.tiny_lm.TinyLM
-      init_args: {n_embd: 64}
+      class_path: matchcake_opt.modules.FermionicLM
+      init_args: {n_modes: 16, n_layers: 4, readout: pairs}
     init_from: null                # the pretraining checkpoint, usually given on the command line
     optimizer:
       class_path: torch.optim.AdamW
