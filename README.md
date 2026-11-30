@@ -118,11 +118,68 @@ test_metrics = lt_pipeline.run_test()
 print("⚡" * 20, "\nTest Metrics:\n", test_metrics, "\n", "⚡" * 20)
 ```
 
+## Language models (nanochat-style pipeline)
+
+MatchCake-Opt can pretrain, fine-tune and evaluate a language model the way
+[nanochat](https://github.com/karpathy/nanochat) does, with the training loop, data and evaluation mapped onto
+PyTorch Lightning and driven by one YAML file per run. The pipeline is model-agnostic: you bring the model
+(typically a fermionic one built with MatchCake); no classical GPT is shipped.
+
+**Model contract.** `matchcake_opt.modules.LanguageModel` wraps a *backbone*: any causal `torch.nn.Module` with
+`forward(ids: LongTensor (B, T)) -> logits (B, T, V)`. From the command line it must also accept a `vocab_size`
+constructor argument (filled in from the tokenizer). Optional hooks, used only if present:
+`generate_step(ids, cache) -> (logits, cache)` (incremental decoding), `param_groups(**kwargs)` (optimizer groups),
+`num_flops_per_token()` (throughput / MFU metrics). `matchcake_opt.modules.FermionicLM`, a small recurrent
+matchgate-circuit language model, is provided as a reference backbone.
+
+**Stages.** Pretraining (val loss and bits-per-byte, samples) -> supervised fine-tuning on chat conversations ->
+chat evaluation (ARC, MMLU, GSM8K with calculator tool calls, HumanEval on Linux):
+
+```bash
+matchcake-opt fit --config runs/pretrain_example.yaml
+matchcake-opt fit --config runs/sft_example.yaml --model.init_args.init_from path/to/pretrain/last.ckpt
+matchcake-opt chat-eval --config runs/sft_example.yaml --ckpt_path path/to/sft/last.ckpt --tasks "ARC-Easy|GSM8K"
+```
+
+`validate` / `test --ckpt_path ...` evaluate a checkpoint, `fit --ckpt_path ...` resumes a run, any config value
+can be overridden on the command line, and `--print_config` shows every option. From Python,
+`matchcake_opt.cli.run(["fit", "--config", ...])` runs the same command and returns its metrics.
+
+**Config structure.** A run config has a top-level `tokenizer` block (instantiated once and linked into the data,
+the model and the backbone's `vocab_size`), `data` (`PretrainDataModule` or `SFTDataModule`), `model` and
+`trainer`. `optimizer` and `lr_scheduler` are constructor arguments of the model, so they go **under
+`model.init_args`** (not top-level):
+
+```yaml
+tokenizer: {class_path: matchcake_opt.tokenizers.TiktokenTokenizer, init_args: {name: gpt2}}
+data:
+  class_path: matchcake_opt.datamodules.PretrainDataModule
+  init_args: {train_source: ..., val_source: ..., seq_len: 256, device_batch_size: 32, total_batch_size_tokens: 65536}
+model:
+  class_path: matchcake_opt.modules.LanguageModel
+  init_args:
+    backbone: {class_path: matchcake_opt.modules.FermionicLM, init_args: {n_modes: 16, n_layers: 4}}  # or your model
+    optimizer: {class_path: torch.optim.AdamW, init_args: {lr: 1.0e-3, weight_decay: 0.0}}
+    lr_scheduler:
+      class_path: matchcake_opt.optim.WarmupWarmdownLR
+      init_args: {warmup_steps: 40, warmdown_ratio: 0.65, final_lr_frac: 0.05}
+trainer: {max_steps: 5000, val_check_interval: 2000, check_val_every_n_epoch: null, callbacks: [...]}
+```
+
+**Example configs** in [`runs/`](runs): `pretrain_example.yaml` (ClimbMix shards, GPT-2 BPE),
+`sft_example.yaml` (nanochat's SmolTalk + MMLU + GSM8K mixture, chat evaluation every 200 steps) and
+`chat_eval_example.yaml` (all `chat-eval` options); the datasets are downloaded on first use. `smoke_cpu.yaml` and
+`sft_smoke_cpu.yaml` are tiny CPU runs on the local text in `runs/data/` (used by the tests).
+
+See [notebooks/llm_pipeline_tutorial.ipynb](notebooks/llm_pipeline_tutorial.ipynb) for a CPU walk-through of the
+whole pipeline (tokenizer, plugging in a backbone, pretraining, sampling, SFT and chat evaluation).
+
 ## Notebooks
 
 For more detailed examples see
 - [notebooks/ligthning_pipeline_tutorial.ipynb](notebooks/ligthning_pipeline_tutorial.ipynb) for an introduction to the lightning pipeline.
 - [notebooks/automl_pipeline_tutorial.ipynb](notebooks/automl_pipeline_tutorial.ipynb) for an introduction to the AutoML pipeline.
+- [notebooks/llm_pipeline_tutorial.ipynb](notebooks/llm_pipeline_tutorial.ipynb) for an introduction to the language-model pipeline.
 
 
 ## References
