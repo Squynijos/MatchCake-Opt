@@ -27,6 +27,8 @@ class PretrainDataModule(lightning.LightningDataModule):
     :param tokenizer: Tokenizer used to encode the documents.
     :param train_source: Training documents.
     :param val_source: Validation documents, or ``None`` for no validation.
+    :param test_source: Documents of the ``test`` stage (read once, like ``val_source``). ``None`` uses
+        ``val_source`` (nanochat has no separate test split).
     :param seq_len: Tokens per row (context length). Any positive value.
     :param device_batch_size: Rows per batch on each device.
     :param total_batch_size_tokens: Tokens per optimizer step over all devices. Must be a multiple of
@@ -42,6 +44,7 @@ class PretrainDataModule(lightning.LightningDataModule):
         tokenizer: BaseTokenizer,
         train_source: TextSource,
         val_source: Optional[TextSource] = None,
+        test_source: Optional[TextSource] = None,
         seq_len: int = 256,
         device_batch_size: int = 32,
         total_batch_size_tokens: Optional[int] = None,
@@ -62,6 +65,7 @@ class PretrainDataModule(lightning.LightningDataModule):
         self.tokenizer = tokenizer
         self.train_source = train_source
         self.val_source = val_source
+        self.test_source = test_source
         self.seq_len = seq_len
         self.device_batch_size = device_batch_size
         self.total_batch_size_tokens = total_batch_size_tokens
@@ -71,6 +75,7 @@ class PretrainDataModule(lightning.LightningDataModule):
         self.pin_memory = pin_memory
         self.train_stream: Optional[PackedTokenStream] = None
         self.val_stream: Optional[PackedTokenStream] = None
+        self.test_stream: Optional[PackedTokenStream] = None
         self._train_loader: Optional[PackedTokenLoader] = None
         self._pending_train_state: Optional[Dict[str, int]] = None
 
@@ -110,6 +115,8 @@ class PretrainDataModule(lightning.LightningDataModule):
         self.train_source.prepare_data()
         if self.val_source is not None:
             self.val_source.prepare_data()
+        if self.test_source is not None:
+            self.test_source.prepare_data()
 
     def setup(self, stage: Optional[str] = None) -> None:
         rank, world_size = self._dist_info()
@@ -129,6 +136,9 @@ class PretrainDataModule(lightning.LightningDataModule):
                 self._pending_train_state = None
         if stage in (None, "fit", "validate") and self.val_source is not None and self.val_stream is None:
             self.val_stream = PackedTokenStream(self.val_source, infinite=False, **common)
+        test_source = self.test_source if self.test_source is not None else self.val_source
+        if stage in (None, "test") and test_source is not None and self.test_stream is None:
+            self.test_stream = PackedTokenStream(test_source, infinite=False, **common)
         trainer = self._trainer_or_none()
         if stage in (None, "fit") and trainer is not None and self.total_batch_size_tokens is not None:
             accum = self.grad_accum_steps(world_size)
@@ -161,6 +171,14 @@ class PretrainDataModule(lightning.LightningDataModule):
             pin_memory=self.pin_memory,
             persistent_workers=self.num_workers > 0,
         )
+
+    def test_dataloader(self) -> PackedTokenLoader:
+        if self.test_source is None and self.val_source is None:
+            raise ValueError("PretrainDataModule has no test_source (nor val_source).")
+        if self.test_stream is None:
+            self.setup("test")
+        assert self.test_stream is not None
+        return PackedTokenLoader(self.test_stream, num_workers=self.num_workers, pin_memory=self.pin_memory)
 
     # ------------------------------------------------------------------------------------------ state
 

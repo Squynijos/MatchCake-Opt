@@ -36,8 +36,12 @@ dependencies = [
     "tokenizers>=0.21.0",
     "datasets>=3.0.0",
     "pyarrow>=17.0.0",
+    "jsonargparse[signatures]>=4.27.7",
 ]
 dynamic = ["readme"]
+
+[project.scripts]
+matchcake-opt = "matchcake_opt.cli:main"
 
 [dependency-groups]
 dev = [
@@ -193,6 +197,7 @@ module = [
     "pyarrow",
     "pyarrow.parquet",
     "datasets",
+    "jsonargparse",
 ]
 ignore_missing_imports = true
 

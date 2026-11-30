@@ -8,6 +8,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tupl
 
 import torch
 import torch.nn.functional as F
+from lightning.pytorch.core.mixins.hparams_mixin import _given_hyperparameters
 from torchmetrics import MetricCollection
 
 from ..generation.sampling import sample_next_token
@@ -18,8 +19,13 @@ from .base_model import BaseModel
 OptimizerFactory = Callable[[Iterable[Any]], torch.optim.Optimizer]
 """Builds the optimizer from the parameters (or parameter groups); e.g. ``functools.partial(AdamW, lr=1e-3)``."""
 
-LRSchedulerFactory = Callable[[torch.optim.Optimizer], Any]
-"""Builds the learning-rate scheduler from the optimizer; e.g. ``functools.partial(WarmupWarmdownLR, ...)``."""
+LRSchedulerFactory = Callable[[torch.optim.Optimizer], torch.optim.lr_scheduler.LRScheduler]
+"""Builds the learning-rate scheduler from the optimizer; e.g. ``functools.partial(WarmupWarmdownLR, ...)``.
+
+The return type is a scheduler class (not ``Any``) so that jsonargparse / LightningCLI accept a ``class_path`` block
+(``matchcake_opt.optim.WarmupWarmdownLR`` + ``init_args``) for this argument."""
+
+_PLAIN_TYPES = (dict, list, tuple, str, int, float, bool, type(None))
 
 TokenIds = Union[torch.Tensor, Sequence[int], Sequence[Sequence[int]]]
 
@@ -59,7 +65,8 @@ class LanguageModel(BaseModel):
         :class:`~matchcake_opt.optim.WarmupWarmdownLR`. A scheduler with ``total_steps is None`` and a
         ``set_total_steps`` method gets the trainer's number of optimizer steps.
     :param lr_scheduler_interval: Lightning scheduler interval, ``"step"`` (default) or ``"epoch"``.
-    :param tokenizer: Tokenizer of the data; only used for its ``token_bytes`` table (bits per byte).
+    :param tokenizer: Tokenizer of the data, used for its ``token_bytes`` table (bits per byte) and kept as
+        ``self.tokenizer`` for callbacks that decode text (e.g. :class:`~matchcake_opt.callbacks.SamplingCallback`).
     :param token_bytes: Bytes per token id, instead of ``tokenizer``. Without either, no bpb is computed.
     :param param_groups_kwargs: Keyword arguments for the backbone's ``param_groups`` hook.
     :param init_from: Checkpoint whose backbone weights are loaded at construction (a Lightning ``.ckpt`` of a
@@ -106,11 +113,14 @@ class LanguageModel(BaseModel):
             **kwargs,
         )
         # Objects (modules, callables, tokenizers) are not hyperparameters: they are not saved in checkpoints.
-        ignore = ["backbone", "tokenizer", "token_bytes"]
-        if not isinstance(optimizer, str):
-            ignore.append("optimizer")
-        if lr_scheduler is not None:
-            ignore.append("lr_scheduler")
+        # Under LightningCLI the hyperparameters are the run config (`_given_hyperparameters`), where the backbone,
+        # optimizer and scheduler are plain `class_path` / `init_args` dicts: those are kept, so that the
+        # checkpoint describes the whole model and `LanguageModel.load_from_checkpoint(path)` can rebuild it.
+        # The tokenizer (an object given by a config link) and token_bytes are never saved.
+        given = _given_hyperparameters.get() or {}
+        candidates = {"backbone": backbone, "optimizer": optimizer, "lr_scheduler": lr_scheduler}
+        ignore = ["tokenizer", "token_bytes"]
+        ignore += [key for key, value in candidates.items() if not isinstance(given.get(key, value), _PLAIN_TYPES)]
         self.save_hyperparameters(ignore=ignore)
         # save_hyperparameters merges into what BaseModel saved (which includes `optimizer`): drop the objects.
         for store in (self.hparams, getattr(self, "_hparams_initial", {})):
@@ -118,6 +128,7 @@ class LanguageModel(BaseModel):
                 store.pop(key, None)
 
         self.backbone = backbone
+        self.tokenizer = tokenizer  # not a hyperparameter; used by callbacks (sampling, chat eval) to decode
         self._lr_scheduler = lr_scheduler
         self._lr_scheduler_interval = lr_scheduler_interval
         self._param_groups_kwargs = dict(param_groups_kwargs or {})

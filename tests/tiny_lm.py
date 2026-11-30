@@ -4,7 +4,10 @@ Tiny classical backbones for the language-model tests only (nothing classical is
 
 from typing import Any, Dict, List, Optional, Tuple
 
+import tiktoken
 import torch
+
+from matchcake_opt.tokenizers import TiktokenTokenizer
 
 
 class TinyLM(torch.nn.Module):
@@ -56,3 +59,20 @@ class TinyLMWithHooks(TinyLM):
 
     def num_flops_per_token(self) -> float:
         return 6.0 * sum(p.numel() for p in self.parameters())
+
+
+class ByteTokenizer(TiktokenTokenizer):
+    """
+    Offline test tokenizer: one token per byte (ids 0-255), BOS ``<|endoftext|>`` = 256, plus the chat specials.
+
+    Takes no required argument, so a run config can select it with ``class_path: tests.tiny_lm.ByteTokenizer``.
+    """
+
+    def __init__(self, num_threads: int = 1):
+        encoding = tiktoken.Encoding(
+            name="bytes",
+            pat_str=r"""[\s\S]""",
+            mergeable_ranks={bytes([i]): i for i in range(256)},
+            special_tokens={"<|endoftext|>": 256},
+        )
+        super().__init__(encoding=encoding, num_threads=num_threads)

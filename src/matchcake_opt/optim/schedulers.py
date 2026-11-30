@@ -29,7 +29,7 @@ Ported from nanochat (https://github.com/karpathy/nanochat). Original code under
     SOFTWARE.
 """
 
-from typing import Optional
+from typing import Any, Dict, Optional
 
 import torch
 from torch.optim.lr_scheduler import LambdaLR
@@ -119,6 +119,16 @@ class WarmupWarmdownLR(LambdaLR):
             total_steps=total_steps,
         )
         super().__init__(optimizer, lr_lambda=self.multiplier, last_epoch=last_epoch)
+
+    def state_dict(self) -> Dict[str, Any]:
+        """
+        ``LambdaLR`` state without the ``multiplier`` object: its attributes are already saved under
+        ``lr_lambdas`` (and restored into the same object by ``load_state_dict``). Keeping only plain data makes
+        checkpoints loadable with ``torch.load(weights_only=True)`` (as LightningCLI's ``--ckpt_path`` does).
+        """
+        state = super().state_dict()
+        state.pop("multiplier", None)
+        return state
 
     @property
     def total_steps(self) -> Optional[int]:
