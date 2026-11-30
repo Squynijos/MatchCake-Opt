@@ -97,6 +97,27 @@ class TestConstruction:
         assert "lr_scheduler" not in model.hparams
         assert model.hparams["learning_rate"] == 0.5
 
+    def test_hparams_keep_config_blocks_under_lightning_cli(self):
+        """With hyperparameters given by LightningCLI, config dicts are kept and the tokenizer is dropped."""
+        from lightning.pytorch.core.mixins.hparams_mixin import (
+            _given_hyperparameters_context,
+        )
+
+        backbone_cfg = {"class_path": "tests.tiny_lm.TinyLM", "init_args": {"vocab_size": VOCAB_SIZE}}
+        optimizer_cfg = {"class_path": "torch.optim.AdamW", "init_args": {"lr": 1e-3}}
+        tokenizer = MagicMock()
+        tokenizer.token_bytes.return_value = torch.ones(VOCAB_SIZE, dtype=torch.int32)
+        given = {"backbone": backbone_cfg, "optimizer": optimizer_cfg, "tokenizer": tokenizer, "learning_rate": 0.1}
+        given.update(input_shape=None, output_shape=None)  # LightningCLI dumps every argument
+        with _given_hyperparameters_context(hparams=given, instantiator="lightning.pytorch.cli.instantiate_module"):
+            model = LanguageModel(
+                TinyLM(VOCAB_SIZE), optimizer=functools.partial(torch.optim.AdamW, lr=1e-3), tokenizer=tokenizer
+            )
+        assert model.hparams["backbone"] == backbone_cfg
+        assert model.hparams["optimizer"] == optimizer_cfg
+        assert "tokenizer" not in model.hparams
+        assert model.tokenizer is tokenizer
+
     def test_ignores_pipeline_shapes(self):
         model = LanguageModel(TinyLM(VOCAB_SIZE), input_shape=(8,), output_shape=(VOCAB_SIZE,))
         assert model.input_shape is None

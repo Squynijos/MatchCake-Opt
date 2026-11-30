@@ -81,6 +81,22 @@ def test_state_dict_round_trip_keeps_total_steps():
     assert lrs_over(restored, 7) == pytest.approx(lrs_over(scheduler, 7))
 
 
+def test_state_dict_is_plain_data(tmp_path):
+    """Checkpoints must load with torch.load(weights_only=True) (LightningCLI's --ckpt_path does)."""
+    scheduler = WarmupWarmdownLR(make_optimizer(1.0), warmup_steps=1, warmdown_ratio=0.5)
+    scheduler.set_total_steps(10)
+    lrs_over(scheduler, 2)
+    assert "multiplier" not in scheduler.state_dict()
+    torch.save(scheduler.state_dict(), tmp_path / "state.pt")
+    state = torch.load(tmp_path / "state.pt", weights_only=True)
+
+    restored = WarmupWarmdownLR(make_optimizer(1.0), warmup_steps=1, warmdown_ratio=0.5)
+    restored.load_state_dict(state)
+    assert restored.total_steps == 10
+    assert restored.multiplier is restored.lr_lambdas[0]
+    assert lrs_over(restored, 8) == pytest.approx(lrs_over(scheduler, 8))
+
+
 def test_multiple_param_groups_scale_their_own_lr():
     params = [torch.nn.Parameter(torch.zeros(1)), torch.nn.Parameter(torch.zeros(1))]
     optimizer = torch.optim.SGD([{"params": [params[0]], "lr": 1.0}, {"params": [params[1]], "lr": 0.01}])

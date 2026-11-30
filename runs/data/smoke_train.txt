@@ -1,0 +1,8 @@
+The capital of France is Paris. Paris is a large city on the river Seine.
+The opposite of hot is cold, and the opposite of up is down.
+Gold is a soft yellow metal. Its chemical symbol is Au.
+If yesterday was Friday, then today is Saturday and tomorrow will be Sunday.
+
+The planets of the solar system are Mercury, Venus, Earth, Mars, Jupiter, Saturn, Uranus and Neptune.
+A fermion is a particle that follows Fermi-Dirac statistics, like the electron.
+Matchgate circuits can be simulated efficiently on a classical computer.

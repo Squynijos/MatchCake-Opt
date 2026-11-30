@@ -306,3 +306,6 @@ coverage.json
 /notebooks/Cifar10
 /notebooks/data
 /.tmp
+
+# matchcake-opt CLI run outputs
+runs/outputs/

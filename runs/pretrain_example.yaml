@@ -1,0 +1,68 @@
+# Pretraining run in the style of nanochat's base_train.py (plan section 3.5).
+#
+#   matchcake-opt fit --config runs/pretrain_example.yaml
+#   matchcake-opt fit --config runs/pretrain_example.yaml --ckpt_path path/to/last.ckpt   # resume a run
+#   matchcake-opt validate --config runs/pretrain_example.yaml --ckpt_path path/to/last.ckpt
+#   matchcake-opt test --config runs/pretrain_example.yaml --ckpt_path path/to/last.ckpt   # test_source or val_source
+#
+# Differences with the plan's YAML: `optimizer` and `lr_scheduler` are blocks of model.init_args (they are
+# constructor arguments of LanguageModel), and vocab_size / tokenizer are never written: they are linked from the
+# top-level tokenizer block.
+seed_everything: 42
+
+tokenizer:
+  class_path: matchcake_opt.tokenizers.TiktokenTokenizer
+  init_args: {name: gpt2}
+  # or: matchcake_opt.tokenizers.HFTokenizer        init_args: {name_or_path: openai-community/gpt2}
+  # or: matchcake_opt.tokenizers.NanochatTokenizer  init_args: {tokenizer_dir: ~/.cache/nanochat/tokenizer}
+
+data:
+  class_path: matchcake_opt.datamodules.PretrainDataModule
+  init_args:
+    # ClimbMix shards, downloaded to ~/.cache/nanochat/base_data_climbmix in prepare_data if missing.
+    train_source: {class_path: matchcake_opt.datasets.text.ParquetShards, init_args: {split: train, num_shards: 8}}
+    val_source: {class_path: matchcake_opt.datasets.text.ParquetShards, init_args: {split: val}}
+    seq_len: 256
+    device_batch_size: 32
+    # Tokens per optimizer step over all devices; sets trainer.accumulate_grad_batches
+    # (65536 / (32 * 256 * world_size) = 8 on one GPU). Single source of truth: do not set accumulate_grad_batches.
+    total_batch_size_tokens: 65536
+    num_workers: 2
+    pin_memory: true
+
+model:
+  class_path: matchcake_opt.modules.LanguageModel
+  init_args:
+    backbone:
+      # Placeholder: the test-only classical backbone. Use your fermionic model (it must accept a `vocab_size`
+      # constructor argument, filled in from the tokenizer), e.g. the reference backbone of PR 5:
+      #   class_path: matchcake_opt.modules.FermionicLM
+      #   init_args: {n_modes: 16, n_layers: 4}
+      class_path: tests.tiny_lm.TinyLM
+      init_args: {n_embd: 64}
+    optimizer:
+      class_path: torch.optim.AdamW
+      init_args: {lr: 1.0e-3, weight_decay: 0.0}
+    lr_scheduler:
+      class_path: matchcake_opt.optim.WarmupWarmdownLR
+      init_args: {warmup_steps: 40, warmdown_ratio: 0.65, final_lr_frac: 0.05}   # total_steps <- trainer.max_steps
+    compile: false
+
+trainer:
+  accelerator: auto
+  devices: 1                       # e.g. 8 with strategy: ddp
+  precision: 32-true
+  default_root_dir: runs/outputs/pretrain_example
+  max_steps: 5000                  # optimizer steps
+  # Counted in micro-batches (train stream is infinite): 2000 = every 250 optimizer steps with 8 accumulation steps.
+  val_check_interval: 2000
+  check_val_every_n_epoch: null
+  limit_val_batches: 40            # nanochat --eval-tokens = 40 * 32 * 256 tokens
+  log_every_n_steps: 10
+  callbacks:
+    - class_path: lightning.pytorch.callbacks.LearningRateMonitor
+      init_args: {logging_interval: step}
+    - class_path: lightning.pytorch.callbacks.ModelCheckpoint
+      init_args: {every_n_train_steps: 1000, save_last: true, save_top_k: -1}
+    - class_path: matchcake_opt.callbacks.SamplingCallback
+      init_args: {every_n_steps: 1000}

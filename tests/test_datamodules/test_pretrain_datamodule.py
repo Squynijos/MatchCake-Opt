@@ -91,6 +91,25 @@ class TestPretrainDataModule:
         with pytest.raises(ValueError):
             datamodule.val_dataloader()
 
+    def test_test_dataloader_defaults_to_val_source(self, tokenizer, sources):
+        datamodule = make_datamodule(tokenizer, sources)
+        test_batches = [x for x, _ in datamodule.test_dataloader()]
+        val_batches = [x for x, _ in datamodule.val_dataloader()]
+        assert len(test_batches) == len(val_batches) > 0
+        assert all(torch.equal(a, b) for a, b in zip(test_batches, val_batches))
+
+    def test_test_source(self, tokenizer, sources, tmp_path):
+        test_source = TextFiles(write_jsonl(tmp_path / "test.jsonl", ["zzzz" * 10] * 4))
+        datamodule = PretrainDataModule(tokenizer, sources[0], sources[1], test_source, seq_len=8, device_batch_size=1)
+        inputs, _ = next(iter(datamodule.test_dataloader()))
+        assert inputs[0, 0].item() == tokenizer.bos_token_id
+        assert set(inputs[0, 1:].tolist()) == {ord("z")}
+
+    def test_no_test_source(self, tokenizer, sources):
+        datamodule = PretrainDataModule(tokenizer, sources[0], seq_len=4, device_batch_size=1)
+        with pytest.raises(ValueError):
+            datamodule.test_dataloader()
+
     def test_grad_accum_steps(self, tokenizer, sources):
         datamodule = make_datamodule(tokenizer, sources, total_batch_size_tokens=256)
         assert datamodule.tokens_per_device_batch == 32
