@@ -180,7 +180,7 @@ class TestConfigs:
 
     def test_subcommands(self):
         assert set(MatchCakeOptCLI.subcommands()) == {"fit", "validate", "test"}
-        assert MatchCakeOptCLI.extra_subcommands() == {}
+        assert MatchCakeOptCLI.extra_subcommands() == {"chat-eval": {"model", "datamodule"}}
 
 
 class DummyEvalCLI(MatchCakeOptCLI):

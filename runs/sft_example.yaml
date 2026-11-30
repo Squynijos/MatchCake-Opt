@@ -5,6 +5,7 @@
 #   matchcake-opt fit --config runs/sft_example.yaml --model.init_args.init_from path/to/pretrain/last.ckpt
 #   matchcake-opt fit --config runs/sft_example.yaml --ckpt_path path/to/sft/last.ckpt          # resume the SFT run
 #   matchcake-opt validate --config runs/sft_example.yaml --ckpt_path path/to/sft/last.ckpt
+#   matchcake-opt chat-eval --config runs/sft_example.yaml --ckpt_path path/to/sft/last.ckpt --tasks "ARC-Easy|GSM8K"
 #
 # init_from loads only the backbone weights of the pretraining run (optimizer, scheduler and step counters start
 # fresh). The tokenizer block and the backbone block must be the same as the pretraining config's.
@@ -74,3 +75,11 @@ trainer:
       init_args: {logging_interval: step}
     - class_path: lightning.pytorch.callbacks.ModelCheckpoint
       init_args: {every_n_train_steps: 200, save_last: true, save_top_k: -1}
+    # Per-task chat accuracy every 200 steps and at the last step (nanochat's --chatcore-every, no ChatCORE):
+    # all problems of the categorical tasks, 24 of the generative ones; HumanEval is skipped off Linux.
+    - class_path: matchcake_opt.callbacks.ChatEvalCallback
+      init_args:
+        every_n_steps: 200
+        tasks: ARC-Easy|ARC-Challenge|MMLU|GSM8K|HumanEval
+        max_categorical_problems: null
+        max_generative_problems: 24

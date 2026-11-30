@@ -1,0 +1,22 @@
+# Options of the chat evaluation (nanochat's scripts/chat_eval.py), used on top of the SFT run config:
+#
+#   matchcake-opt chat-eval --config runs/sft_example.yaml --config runs/chat_eval_example.yaml \
+#       --ckpt_path path/to/sft/last.ckpt
+#   matchcake-opt chat-eval --config runs/sft_example.yaml --ckpt_path path/to/sft/last.ckpt --tasks "ARC-Easy|GSM8K"
+#   torchrun --nproc_per_node 8 -m matchcake_opt.cli chat-eval --config ... # problems sharded across processes
+#
+# The tokenizer, model and data blocks come from the SFT config (the checkpoint's hyperparameters rebuild the
+# model). Results: chat_eval_<ckpt name>.json next to the checkpoint and chat_eval_metrics.json in the log directory.
+# HumanEval runs generated code in a subprocess sandbox: Linux only (and not a security boundary).
+tasks: ARC-Easy|ARC-Challenge|MMLU|GSM8K|HumanEval   # nanochat's tasks; any subset, separated by |
+batch_size: 8                 # problems per forward pass (categorical tasks)
+num_samples: 1                # completions per problem (generative tasks, pass@k)
+max_new_tokens: 512
+temperature: 0.0              # greedy
+top_k: 50
+seed: 42
+max_problems: null            # null: all problems of every task
+max_generative_problems: null # null: max_problems
+seq_len: null                 # null: data.init_args.seq_len; longer prompts are truncated from the left and counted
+use_tools: true               # calculator tool calls while sampling (GSM8K)
+use_cache: true               # backbone generate_step hook, when it has one

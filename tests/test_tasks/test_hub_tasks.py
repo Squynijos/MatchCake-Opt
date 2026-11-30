@@ -1,4 +1,4 @@
-"""Hub-backed tasks, offline: ``datasets.load_dataset`` is replaced by tiny in-memory datasets (``conftest.py``)."""
+"""Hub-backed tasks, offline: ``datasets.load_dataset`` is replaced by tiny in-memory datasets (``tests/fake_hub.py``)."""
 
 import pickle
 from types import SimpleNamespace
@@ -16,7 +16,7 @@ from matchcake_opt.tasks import (
     load_hub_dataset,
 )
 from matchcake_opt.tasks.humaneval import extract_imports, extract_program
-from tests.test_tasks.conftest import HUB_DATA
+from tests.fake_hub import HUB_DATA
 from tests.tiny_lm import ByteTokenizer
 
 
