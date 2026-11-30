@@ -309,3 +309,6 @@ coverage.json
 
 # matchcake-opt CLI run outputs
 runs/outputs/
+
+# Working notes for agents and developers (not part of the package)
+plans/
