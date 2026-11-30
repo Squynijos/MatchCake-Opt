@@ -1,6 +1,7 @@
 # Plan: nanochat-style LLM pipeline for fermionic (MatchCake) models
 
-Status: **approved** (review answers recorded in section 5).
+Status: **approved** (review answers recorded in section 5; decisions taken during implementation recorded as
+Q8–Q10).
 
 ## 1. Goal
 
@@ -53,8 +54,8 @@ matchcake_opt CLI  (LightningCLI: fit / validate / test / chat-eval)
    │       └── sources: TextSource / Task    (parquet shards | HF dataset | local files | SmolTalk, MMLU, ...)
    ├── model          : LanguageModel(BaseModel)
    │       └── backbone: any torch.nn.Module  (the user's fermionic model, ids -> logits)
-   ├── optimizer      : AdamW (default) | any torch.optim class
-   ├── lr_scheduler   : warmup-constant-warmdown | cosine | any
+   │       ├── optimizer   : AdamW (default) | any torch.optim class
+   │       └── lr_scheduler: warmup-constant-warmdown | cosine | any
    ├── callbacks      : sampling, chat eval, checkpointing
    ├── logger         : TensorBoard (default) | Weights & Biases | CSV
    └── trainer        : devices, strategy (ddp), precision, max_steps, val every N steps, ...
@@ -160,12 +161,12 @@ model:
     backbone:
       class_path: my_project.models.MyFermionicLM   # your model; vocab_size is filled in from the tokenizer
       init_args: {n_modes: 16, n_layers: 4}
-optimizer:
-  class_path: torch.optim.AdamW
-  init_args: {lr: 1.0e-3, weight_decay: 0.0}
-lr_scheduler:
-  class_path: matchcake_opt.optim.WarmupWarmdownLR
-  init_args: {warmup_steps: 40, warmdown_ratio: 0.65, final_lr_frac: 0.05}
+    optimizer:                                       # constructor arguments of LanguageModel (Q8)
+      class_path: torch.optim.AdamW
+      init_args: {lr: 1.0e-3, weight_decay: 0.0}
+    lr_scheduler:
+      class_path: matchcake_opt.optim.WarmupWarmdownLR
+      init_args: {warmup_steps: 40, warmdown_ratio: 0.65, final_lr_frac: 0.05}
 trainer:
   devices: 1
   max_steps: 5000
@@ -244,7 +245,7 @@ Each PR targets `dev` on `Squynijos/MatchCake-Opt`, has tests, and passes black 
 | 5 | `feat/fermionic-lm` | minimal fermionic reference backbone built with MatchCake (`modules/fermionic_lm.py`), used by the example configs | 3 |
 | 6 | `feat/sft` | tasks + mixtures, `SFTDataModule`, `init_from` checkpoint | 4 |
 | 7 | `feat/chat-eval` | categorical + generative eval, calculator tool, sandbox, callback + `chat-eval` command → **end-to-end SFT + eval** | 6 |
-| 8 | `feat/rl` (later) | GRPO-style RL on GSM8K | 7 |
+| 8 | `feat/rl` (later, **not implemented in this round**, Q10) | GRPO-style RL on GSM8K | 7 |
 | 9 | `docs/llm-tutorial` | README section + notebook | 7 |
 
 PRs 2 and 3 are independent and can be reviewed in parallel; PR 5 can start as soon as PR 3 is merged.
@@ -260,3 +261,6 @@ PRs 2 and 3 are independent and can be reviewed in parallel; PR 5 can start as s
 | Q5 | Default data | nanochat's ClimbMix parquet shards; HF datasets and local files as alternatives. |
 | Q6 | AutoML | Out of scope for now. Keep it possible: components stay plain constructor arguments (no global state), hyperparameters stay in `init_args`, and the run returns its metrics as a dict like `LightningPipeline.run()`. |
 | Q7 | Sequence length | Unknown. No hard limit in the code: `seq_len` is a config value everywhere, packing and evaluation never assume a minimum, and the example configs use small values (`seq_len: 256`, smoke test `seq_len: 32`). Long-prompt evals (MMLU, HumanEval) truncate prompts from the left to fit `seq_len` and report how many were truncated. |
+| Q8 | Optimizer / scheduler in the config | `optimizer` and `lr_scheduler` are constructor arguments of `LanguageModel`, so they live under `model.init_args` (YAML in 3.5 updated), not at the top level of the run config. |
+| Q9 | Reference backbone (PR 5) | `FermionicLM` is a recurrent fermionic (matchgate) circuit (option A) with a mode + mode-pair probability readout. A classical token → rotation-angle embedding and a linear output head are accepted; all sequence modelling (the state carried across tokens) is fermionic. |
+| Q10 | Scope of this round | PRs 1–7 and 9 are implemented. RL (PR 8) is not implemented in this round. |
