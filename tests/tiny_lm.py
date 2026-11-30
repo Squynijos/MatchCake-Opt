@@ -1,0 +1,58 @@
+"""
+Tiny classical backbones for the language-model tests only (nothing classical is shipped in ``src/``).
+"""
+
+from typing import Any, Dict, List, Optional, Tuple
+
+import torch
+
+
+class TinyLM(torch.nn.Module):
+    """Causal bigram-plus-running-mean model: ids ``(B, T)`` -> logits ``(B, T, V)``."""
+
+    def __init__(self, vocab_size: int = 32, n_embd: int = 16):
+        super().__init__()
+        self.vocab_size = vocab_size
+        self.embedding = torch.nn.Embedding(vocab_size, n_embd)
+        self.mix = torch.nn.Linear(2 * n_embd, n_embd)
+        self.head = torch.nn.Linear(n_embd, vocab_size)
+
+    def forward(self, idx: torch.Tensor) -> torch.Tensor:
+        x = self.embedding(idx)  # (B, T, C)
+        positions = torch.arange(1, idx.size(1) + 1, device=idx.device, dtype=x.dtype).view(1, -1, 1)
+        running_mean = x.cumsum(dim=1) / positions  # causal context summary
+        h = torch.tanh(self.mix(torch.cat([x, running_mean], dim=-1)))
+        return self.head(h)
+
+
+class TinyLMWithHooks(TinyLM):
+    """:class:`TinyLM` with every optional hook of the ``LanguageModel`` backbone contract."""
+
+    def __init__(self, vocab_size: int = 32, n_embd: int = 16):
+        super().__init__(vocab_size, n_embd)
+        self.generate_step_calls = 0
+
+    def param_groups(self, head_lr: float = 1e-2, other_lr: float = 1e-3) -> List[Dict[str, Any]]:
+        head = list(self.head.parameters())
+        head_ids = {id(p) for p in head}
+        others = [p for p in self.parameters() if id(p) not in head_ids]
+        return [{"params": head, "lr": head_lr}, {"params": others, "lr": other_lr, "weight_decay": 0.0}]
+
+    def generate_step(
+        self, idx: torch.Tensor, cache: Optional[Tuple[torch.Tensor, torch.Tensor]]
+    ) -> Tuple[torch.Tensor, Tuple[torch.Tensor, torch.Tensor]]:
+        """Incremental decoding: the cache holds the running sum of embeddings and the number of tokens."""
+        self.generate_step_calls += 1
+        x = self.embedding(idx)
+        if cache is None:
+            total = torch.zeros_like(x[:, 0])
+            count = torch.zeros(idx.size(0), 1, device=idx.device, dtype=x.dtype)
+        else:
+            total, count = cache
+        total = total + x.sum(dim=1)
+        count = count + idx.size(1)
+        h = torch.tanh(self.mix(torch.cat([x[:, -1], total / count], dim=-1)))
+        return self.head(h), (total, count)
+
+    def num_flops_per_token(self) -> float:
+        return 6.0 * sum(p.numel() for p in self.parameters())
