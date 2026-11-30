@@ -4,6 +4,9 @@
 #   matchcake-opt fit --config runs/smoke_cpu.yaml                       # 1. pretrain (from the repository root)
 #   matchcake-opt fit --config runs/sft_smoke_cpu.yaml \
 #       --model.init_args.init_from runs/outputs/smoke_cpu/lightning_logs/version_0/checkpoints/last.ckpt   # 2. SFT
+#   matchcake-opt chat-eval --config runs/sft_smoke_cpu.yaml --tasks "ARC-Easy|GSM8K" --max_problems 2 \
+#       --max_new_tokens 16 --ckpt_path runs/outputs/sft_smoke_cpu/lightning_logs/version_0/checkpoints/last.ckpt  # 3.
+#   (3. downloads the ARC / GSM8K test sets with `datasets`; the tests use tiny offline copies.)
 #
 # The tokenizer and the backbone block must be the same as the pretraining run's (same vocabulary, same weights
 # shapes). Outputs go to runs/outputs/sft_smoke_cpu/lightning_logs/version_N/.

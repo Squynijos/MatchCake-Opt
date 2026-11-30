@@ -2,7 +2,7 @@
 Tiny classical backbones for the language-model tests only (nothing classical is shipped in ``src/``).
 """
 
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import tiktoken
 import torch
@@ -76,3 +76,43 @@ class ByteTokenizer(TiktokenTokenizer):
             special_tokens={"<|endoftext|>": 256},
         )
         super().__init__(encoding=encoding, num_threads=num_threads)
+
+
+class ScriptedLM(torch.nn.Module):
+    """
+    Deterministic test backbone for chat evaluation: after the last ``anchor`` token (``<|assistant_start|>``) of a
+    row, the ``n``-th next token is ``script[n]`` (then ``fallback``). Its logits put a large value on that token,
+    so greedy decoding replays the script; tokens forced by a tool still count as positions of the script.
+
+    ``favorite`` (if set) also gets a moderate logit everywhere, which categorical tests use to choose a letter.
+    """
+
+    def __init__(
+        self,
+        vocab_size: int,
+        anchor: int,
+        script: Sequence[int] = (),
+        fallback: int = 0,
+        favorite: Optional[int] = None,
+    ):
+        super().__init__()
+        self.vocab_size = vocab_size
+        self.anchor = anchor
+        self.script = list(script)
+        self.fallback = fallback
+        self.favorite = favorite
+        self.dummy = torch.nn.Parameter(torch.zeros(()))  # gives the module a device
+        self.calls = 0
+
+    def forward(self, idx: torch.Tensor) -> torch.Tensor:
+        self.calls += 1
+        batch, length = idx.shape
+        logits = torch.zeros(batch, length, self.vocab_size, device=idx.device) + self.dummy
+        if self.favorite is not None:
+            logits[:, :, self.favorite] += 1.0
+        for row in range(batch):
+            positions = (idx[row] == self.anchor).nonzero().flatten().tolist()
+            offset = length - 1 - positions[-1] if positions else length
+            token = self.script[offset] if offset < len(self.script) else self.fallback
+            logits[row, -1, token] += 10.0
+        return logits

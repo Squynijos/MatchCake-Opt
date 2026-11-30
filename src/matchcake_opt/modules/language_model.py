@@ -4,7 +4,19 @@ Lightning module for autoregressive language modeling with any token-level backb
 
 import os
 import time
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple, Union
+from collections import deque
+from typing import (
+    Any,
+    Callable,
+    Deque,
+    Dict,
+    Iterable,
+    List,
+    Optional,
+    Sequence,
+    Tuple,
+    Union,
+)
 
 import torch
 import torch.nn.functional as F
@@ -28,6 +40,9 @@ The return type is a scheduler class (not ``Any``) so that jsonargparse / Lightn
 _PLAIN_TYPES = (dict, list, tuple, str, int, float, bool, type(None))
 
 TokenIds = Union[torch.Tensor, Sequence[int], Sequence[Sequence[int]]]
+
+TokenHook = Callable[[int, int], Optional[Sequence[int]]]
+"""``on_token(row, token_id) -> tokens to force next`` (see :meth:`LanguageModel.generate`); used for tool use."""
 
 
 class LanguageModel(BaseModel):
@@ -329,6 +344,7 @@ class LanguageModel(BaseModel):
         stop_token_ids: Optional[Sequence[int]] = None,
         max_context: Optional[int] = None,
         use_cache: bool = True,
+        on_token: Optional[TokenHook] = None,
     ) -> torch.Tensor:
         """
         Autoregressive sampling.
@@ -346,6 +362,11 @@ class LanguageModel(BaseModel):
         :param max_context: If set, only the last ``max_context`` tokens are given to the backbone (for backbones
             with a maximum sequence length). Ignored by the ``generate_step`` path.
         :param use_cache: Use the ``generate_step`` hook when the backbone has one.
+        :param on_token: Optional hook called with ``(row, token_id)`` for every token appended to a row that has
+            not stopped yet. It may return token ids that are **forced** as the next tokens of that row, in order,
+            instead of sampled ones (nanochat's tool use: the calculator result is injected after
+            ``<|python_end|>``, see :class:`~matchcake_opt.generation.tools.CalculatorTool`). Forced tokens count
+            in ``max_new_tokens`` and take precedence over a sampled stop token.
         :return: ``(B, T + n)`` tensor of prompt and generated ids, ``n <= max_new_tokens``.
         """
         if max_new_tokens < 0:
@@ -361,6 +382,7 @@ class LanguageModel(BaseModel):
         if stop_token_ids:
             stop_ids = torch.as_tensor(list(stop_token_ids), dtype=torch.long, device=ids.device)
         finished = torch.zeros(ids.size(0), dtype=torch.bool, device=ids.device)
+        forced: List[Deque[int]] = [deque() for _ in range(ids.size(0))]
         step_hook = getattr(self.backbone, "generate_step", None) if use_cache else None
 
         was_training = self.training
@@ -378,9 +400,19 @@ class LanguageModel(BaseModel):
                     logits = logits[:, -1, :]
                 next_ids = sample_next_token(logits, temperature=temperature, top_k=top_k, generator=generator)
                 next_ids = next_ids.to(ids.dtype)
+                active = ~finished
+                if on_token is not None:
+                    for row, queue in enumerate(forced):
+                        if queue:
+                            next_ids[row, 0] = queue.popleft()
                 if stop_ids is not None:
                     next_ids = torch.where(finished[:, None], ids[:, -1:], next_ids)
                     finished |= torch.isin(next_ids[:, 0], stop_ids)
+                if on_token is not None:
+                    for row in torch.nonzero(active).flatten().tolist():
+                        extra = on_token(row, int(next_ids[row, 0]))
+                        if extra:
+                            forced[row].extend(int(token) for token in extra)
                 ids = torch.cat([ids, next_ids], dim=1)
                 if bool(finished.all()):
                     break
