@@ -116,10 +116,12 @@ class LanguageModel(BaseModel):
         # Under LightningCLI the hyperparameters are the run config (`_given_hyperparameters`), where the backbone,
         # optimizer and scheduler are plain `class_path` / `init_args` dicts: those are kept, so that the
         # checkpoint describes the whole model and `LanguageModel.load_from_checkpoint(path)` can rebuild it.
-        # The tokenizer (an object given by a config link) and token_bytes are never saved.
+        # The tokenizer (an object given by a config link) and token_bytes are never saved. Neither is init_from:
+        # the checkpoint holds the weights, so rebuilding the model from it must not read the previous stage's file
+        # again (which may have moved); the path stays in the run's config.yaml.
         given = _given_hyperparameters.get() or {}
         candidates = {"backbone": backbone, "optimizer": optimizer, "lr_scheduler": lr_scheduler}
-        ignore = ["tokenizer", "token_bytes"]
+        ignore = ["tokenizer", "token_bytes", "init_from"]
         ignore += [key for key, value in candidates.items() if not isinstance(given.get(key, value), _PLAIN_TYPES)]
         self.save_hyperparameters(ignore=ignore)
         # save_hyperparameters merges into what BaseModel saved (which includes `optimizer`): drop the objects.
