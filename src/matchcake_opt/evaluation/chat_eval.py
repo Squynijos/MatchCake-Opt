@@ -11,8 +11,7 @@ Chat evaluation: per-task accuracy of a chat model on nanochat's benchmarks.
   any of its ``num_samples`` completions passes (pass@k).
 
 Prompts longer than ``max_prompt_tokens`` (usually the training ``seq_len``) are truncated **from the left** (the
-end of the prompt, which the answer depends on, is kept); the number of truncated prompts is reported per task
-(plan review decision Q7).
+end of the prompt, which the answer depends on, is kept); the number of truncated prompts is reported per task.
 
 Under ``torch.distributed`` the problems are sharded across ranks (problem / batch ``i`` goes to rank
 ``i % world_size``) and the counts are summed with ``all_reduce``: every rank must call the evaluation.
@@ -43,7 +42,7 @@ Original code under the MIT License:
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE.
 
-Changes from the original: no ChatCORE aggregate (plan decision), left truncation of long prompts with a count,
+Changes from the original: no ChatCORE aggregate, left truncation of long prompts with a count,
 the task-name registry is extensible (:func:`register_eval_task`), results are :class:`TaskResult` objects
 (accuracy, counts, timing) that can be saved as JSON (:func:`save_results`), generation uses
 ``LanguageModel.generate`` (with the tool hook) instead of nanochat's KV-cache ``Engine``, platform checks for code
@@ -78,7 +77,7 @@ from ..tasks.common import Task
 from ..tasks.gsm8k import GSM8K
 from ..tasks.humaneval import HumanEval
 from ..tasks.mmlu import MMLU
-from ..tokenizers.chat_template import DEFAULT_CHAT_TEMPLATE, Conversation
+from ..tokenizers.chat_template import Conversation, require_chat_template
 
 TaskFactory = Callable[[], Task]
 """Builds an evaluation task (called once per evaluation, so loading stays lazy)."""
@@ -164,7 +163,7 @@ class TaskResult:
     num_passed: int
     num_problems: int
     num_truncated: int
-    """Prompts truncated from the left to ``max_prompt_tokens`` (Q7)."""
+    """Prompts truncated from the left to ``max_prompt_tokens``."""
     max_prompt_tokens: Optional[int] = None
     time: float = 0.0
 
@@ -363,7 +362,7 @@ def run_generative_eval(
     generate = getattr(model, "generate", None)
     if not callable(generate):
         raise TypeError(f"Generative evaluation needs a model with a `generate` method, got {type(model).__name__}.")
-    template = getattr(tokenizer, "chat_template", DEFAULT_CHAT_TEMPLATE)
+    template = require_chat_template(tokenizer)
     stop_ids = [tokenizer.encode_special(template.assistant_end), tokenizer.bos_token_id]
     num_problems = num_problems_to_run(task, max_problems)
     max_context = max_prompt_tokens if max_prompt_tokens is not None and max_prompt_tokens > 0 else None

@@ -5,9 +5,8 @@ function signature and docstring to complete, checked by unit tests.
 Ported from ``tasks/humaneval.py`` of nanochat (https://github.com/karpathy/nanochat), MIT License,
 Copyright (c) 2025 Andrej Karpathy (full notice in :mod:`matchcake_opt.tasks.common`).
 
-The completion is checked by **running** it with its tests. Running model-written code needs the sandboxed
-executor of the chat-eval feature (PR 7, ``matchcake_opt.generation.code_sandbox.execute_code``, a port of nanochat's
-``code_sandbox.py``). Until it exists, :meth:`HumanEval.evaluate` needs an explicit ``executor``.
+The completion is checked by **running** it with its tests, by default with the sandboxed
+``matchcake_opt.generation.code_sandbox.execute_code`` (Linux only).
 """
 
 import importlib
@@ -22,7 +21,7 @@ CodeExecutor = Callable[[str], Any]
 ``ExecutionResult``) or a bool."""
 
 DEFAULT_EXECUTOR_MODULE = "matchcake_opt.generation.code_sandbox"
-"""Module expected to provide ``execute_code(program) -> ExecutionResult`` (added by PR 7)."""
+"""Module providing ``execute_code(program) -> ExecutionResult``."""
 
 
 def extract_imports(prompt: str) -> str:
@@ -49,13 +48,13 @@ def extract_program(completion: str) -> str:
 
 
 def default_executor() -> CodeExecutor:
-    """``execute_code`` of :data:`DEFAULT_EXECUTOR_MODULE`, or ``NotImplementedError`` while it does not exist."""
+    """``execute_code`` of :data:`DEFAULT_EXECUTOR_MODULE` (``NotImplementedError`` if it cannot be imported)."""
     try:
         module = importlib.import_module(DEFAULT_EXECUTOR_MODULE)
     except ImportError as error:
         raise NotImplementedError(
-            "HumanEval.evaluate runs the completion, which needs a sandboxed code executor: it is added by the "
-            f"chat-eval feature ({DEFAULT_EXECUTOR_MODULE}.execute_code). Pass HumanEval(executor=...) meanwhile."
+            "HumanEval.evaluate runs the completion, which needs a sandboxed code executor "
+            f"({DEFAULT_EXECUTOR_MODULE}.execute_code). Pass HumanEval(executor=...)."
         ) from error
     executor: CodeExecutor = getattr(module, "execute_code")
     return executor
@@ -69,7 +68,7 @@ class HumanEval(HubTask):
     ``check(entry_point)``, :meth:`build_program`) and runs it with ``executor``.
 
     :param executor: Callable running a program (see :data:`CodeExecutor`). ``None`` uses the sandboxed
-        ``execute_code`` of the chat-eval feature (PR 7) once available.
+        ``execute_code`` of :data:`DEFAULT_EXECUTOR_MODULE`.
     """
 
     hub_path = "openai/openai_humaneval"

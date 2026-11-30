@@ -24,7 +24,7 @@ What is **not** covered:
 It protects against accidental damage by generated code, not against adversarial code. Run untrusted models in a
 container or a VM.
 
-**Linux only** (decision of the pipeline plan): the guard relies on ``resource`` limits and POSIX paths. On other
+**Linux only**: the guard relies on ``resource`` limits and POSIX paths. On other
 platforms :func:`execute_code` raises :class:`UnsupportedPlatformError` instead of running code without limits.
 
 Original code under the MIT License:

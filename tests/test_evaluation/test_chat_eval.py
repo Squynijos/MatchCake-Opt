@@ -26,16 +26,18 @@ from matchcake_opt.evaluation import (
 from matchcake_opt.generation import UnsupportedPlatformError
 from matchcake_opt.modules import LanguageModel
 from matchcake_opt.tasks import ARC, GSM8K, MMLU, HumanEval, Task
-from matchcake_opt.tokenizers.chat_template import (
+from tests.fake_hub import fake_hub  # noqa: F401  (fixture)
+from tests.tiny_lm import (
     ASSISTANT_END,
     ASSISTANT_START,
     OUTPUT_END,
     OUTPUT_START,
     PYTHON_END,
     PYTHON_START,
+    ByteTokenizer,
+    ScriptedLM,
+    TinyLM,
 )
-from tests.fake_hub import fake_hub  # noqa: F401  (fixture)
-from tests.tiny_lm import ByteTokenizer, ScriptedLM, TinyLM
 
 
 @pytest.fixture

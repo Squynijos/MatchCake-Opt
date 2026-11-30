@@ -38,49 +38,52 @@ import copy
 from dataclasses import astuple, dataclass
 from typing import Any, Dict, List, Optional, Protocol, Tuple, Union
 
-BOS_TOKEN = "<|bos|>"
-USER_START = "<|user_start|>"
-USER_END = "<|user_end|>"
-ASSISTANT_START = "<|assistant_start|>"
-ASSISTANT_END = "<|assistant_end|>"
-PYTHON_START = "<|python_start|>"
-PYTHON_END = "<|python_end|>"
-OUTPUT_START = "<|output_start|>"
-OUTPUT_END = "<|output_end|>"
-
 
 @dataclass(frozen=True)
 class ChatTemplate:
     """
     Special tokens that delimit the turns of a conversation.
 
-    These are not a standard: the defaults are nanochat's tokens. Pass other markers to match a tokenizer that
-    already has its own chat tokens; a tokenizer only adds the markers it is missing.
+    There is no standard set of chat tokens, so none is built in: every marker is given in the run config. Use the
+    tokens a tokenizer already has (e.g. ``<|im_start|>`` / ``<|im_end|>`` for ChatML tokenizers) or new ones; a
+    tokenizer adds the markers it is missing to its vocabulary. Markers may repeat (e.g. one end marker for every turn).
 
     Example config (inside the tokenizer's ``init_args``)::
 
-        chat_template: {user_start: "<|im_start|>user", user_end: "<|im_end|>", ...}
+        chat_template:
+          user_start: "<|user_start|>"
+          user_end: "<|user_end|>"
+          assistant_start: "<|assistant_start|>"
+          assistant_end: "<|assistant_end|>"
+          python_start: "<|python_start|>"      # calculator tool call (GSM8K)
+          python_end: "<|python_end|>"
+          output_start: "<|output_start|>"      # tool output
+          output_end: "<|output_end|>"
+
+    :param user_start: Starts a user message.
+    :param user_end: Ends a user message.
+    :param assistant_start: Starts an assistant message (the model writes what follows).
+    :param assistant_end: Ends an assistant message (generation stops on it).
+    :param python_start: Starts a tool call (an expression for the calculator) written by the assistant.
+    :param python_end: Ends a tool call.
+    :param output_start: Starts the output of a tool call (written by the tool, never trained on).
+    :param output_end: Ends the output of a tool call.
     """
 
-    user_start: str = USER_START
-    user_end: str = USER_END
-    assistant_start: str = ASSISTANT_START
-    assistant_end: str = ASSISTANT_END
-    python_start: str = PYTHON_START
-    python_end: str = PYTHON_END
-    output_start: str = OUTPUT_START
-    output_end: str = OUTPUT_END
+    user_start: str
+    user_end: str
+    assistant_start: str
+    assistant_end: str
+    python_start: str
+    python_end: str
+    output_start: str
+    output_end: str
 
     @property
     def special_tokens(self) -> Tuple[str, ...]:
         """All the markers, in the order they are added to a vocabulary that lacks them."""
         return tuple(dict.fromkeys(astuple(self)))
 
-
-DEFAULT_CHAT_TEMPLATE = ChatTemplate()
-
-CHAT_SPECIAL_TOKENS: Tuple[str, ...] = DEFAULT_CHAT_TEMPLATE.special_tokens
-"""Markers of the default chat template."""
 
 Conversation = Dict[str, Any]
 """A conversation: ``{"messages": [{"role": "user" | "assistant" | "system", "content": ...}, ...]}``."""
@@ -93,11 +96,22 @@ class ChatEncoder(Protocol):
     def bos_token_id(self) -> int: ...
 
     @property
-    def chat_template(self) -> ChatTemplate: ...
+    def chat_template(self) -> Optional[ChatTemplate]: ...
 
     def encode_special(self, token: str) -> int: ...
 
     def encode_ordinary(self, text: str) -> List[int]: ...
+
+
+def require_chat_template(tokenizer: Any) -> ChatTemplate:
+    """The tokenizer's chat template; raises a clear error when it has none."""
+    template = getattr(tokenizer, "chat_template", None)
+    if template is None:
+        raise ValueError(
+            f"{type(tokenizer).__name__} has no chat_template: give one (tokenizer init_args.chat_template) to render "
+            "conversations (SFT, chat evaluation)."
+        )
+    return template
 
 
 def render_conversation(
@@ -118,7 +132,7 @@ def render_conversation(
     :return: ``(ids, mask)`` where ``mask[i] == 1`` for the tokens the assistant is trained to produce
         (assistant text, tool calls and ``<assistant_end>``), and 0 otherwise (prompt and tool outputs).
     """
-    template = tokenizer.chat_template
+    template = require_chat_template(tokenizer)
     ids: List[int] = []
     mask: List[int] = []
 
@@ -201,7 +215,7 @@ def render_for_completion(
     if max_tokens is not None and max_tokens < 1:
         raise ValueError(f"max_tokens must be at least 1, got {max_tokens}.")
     ids, _ = render_conversation(tokenizer, {**conversation, "messages": messages[:-1]}, max_tokens=None)
-    ids.append(tokenizer.encode_special(tokenizer.chat_template.assistant_start))
+    ids.append(tokenizer.encode_special(require_chat_template(tokenizer).assistant_start))
     if max_tokens is not None:
         ids = ids[-max_tokens:]
     return ids

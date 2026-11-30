@@ -7,7 +7,24 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import torch
 from tokenizers import Tokenizer, decoders, models, pre_tokenizers
 
-from matchcake_opt.tokenizers import HFTokenizer
+from matchcake_opt.tokenizers import ChatTemplate, HFTokenizer
+
+CHAT_TEMPLATE = ChatTemplate(
+    user_start="<|user_start|>",
+    user_end="<|user_end|>",
+    assistant_start="<|assistant_start|>",
+    assistant_end="<|assistant_end|>",
+    python_start="<|python_start|>",
+    python_end="<|python_end|>",
+    output_start="<|output_start|>",
+    output_end="<|output_end|>",
+)
+"""Chat markers used by the tests (the markers of the example configs)."""
+
+USER_START, USER_END = CHAT_TEMPLATE.user_start, CHAT_TEMPLATE.user_end
+ASSISTANT_START, ASSISTANT_END = CHAT_TEMPLATE.assistant_start, CHAT_TEMPLATE.assistant_end
+PYTHON_START, PYTHON_END = CHAT_TEMPLATE.python_start, CHAT_TEMPLATE.python_end
+OUTPUT_START, OUTPUT_END = CHAT_TEMPLATE.output_start, CHAT_TEMPLATE.output_end
 
 
 class TinyLM(torch.nn.Module):
@@ -63,18 +80,18 @@ class TinyLMWithHooks(TinyLM):
 
 class ByteTokenizer(HFTokenizer):
     """
-    Offline test tokenizer: one token per byte (ids 0-255), BOS ``<|endoftext|>`` = 256, plus the chat specials.
+    Offline test tokenizer: one token per byte (ids 0-255), BOS ``<|endoftext|>`` = 256, plus the chat markers.
 
     Takes no required argument, so a run config can select it with ``class_path: tests.tiny_lm.ByteTokenizer``.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, bos_token: str = "<|endoftext|>", chat_template: Optional[ChatTemplate] = CHAT_TEMPLATE) -> None:
         alphabet = sorted(pre_tokenizers.ByteLevel.alphabet(), key=_byte_of)
         tokenizer = Tokenizer(models.BPE(vocab={char: _byte_of(char) for char in alphabet}, merges=[]))
         tokenizer.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False, use_regex=False)
         tokenizer.decoder = decoders.ByteLevel()
         tokenizer.add_special_tokens(["<|endoftext|>"])
-        super().__init__(tokenizer=tokenizer)
+        super().__init__(tokenizer=tokenizer, bos_token=bos_token, chat_template=chat_template)
 
 
 def _byte_of(char: str) -> int:

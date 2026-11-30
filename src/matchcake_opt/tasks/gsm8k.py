@@ -56,7 +56,7 @@ class GSM8K(HubTask):
     GSM8K problems; the assistant message is a list of parts with calculator tool calls (see the module docstring).
 
     Generative evaluation: :meth:`evaluate` compares the ``####`` numbers of the reference and of the completion.
-    Running the calculator while *sampling* a completion is the evaluation runner's job (chat eval, PR 7); this task
+    Running the calculator while *sampling* a completion is the evaluation runner's job (:mod:`matchcake_opt.evaluation.chat_eval`); this task
     only checks the final answer text.
 
     :param subset: ``"main"`` or ``"socratic"``.
@@ -112,5 +112,5 @@ class GSM8K(HubTask):
         return int(pred_num == ref_num)
 
     def reward(self, conversation: Conversation, completion: Any) -> float:
-        """RL reward (PR 8): the evaluation outcome as a float."""
+        """RL reward: the evaluation outcome as a float."""
         return float(self.evaluate(conversation, completion))

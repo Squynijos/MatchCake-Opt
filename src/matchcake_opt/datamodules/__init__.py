@@ -1,3 +1,4 @@
 from .datamodule import DataModule
-from .pretrain_datamodule import PackedBatchDataModule, PretrainDataModule
+from .language_model_datamodule import LanguageModelDataModule
+from .pretrain_datamodule import PretrainDataModule
 from .sft_datamodule import SFTDataModule

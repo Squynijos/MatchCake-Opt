@@ -8,9 +8,8 @@ import pytest
 
 from matchcake_opt.lightning_callbacks import ChatEvalCallback
 from matchcake_opt.modules import LanguageModel
-from matchcake_opt.tokenizers.chat_template import ASSISTANT_START
 from tests.fake_hub import fake_hub  # noqa: F401  (fixture)
-from tests.tiny_lm import ByteTokenizer, ScriptedLM
+from tests.tiny_lm import ASSISTANT_START, ByteTokenizer, ScriptedLM
 
 
 class RecordingLogger:

@@ -1,5 +1,5 @@
 """
-End-to-end pretraining -> SFT -> chat evaluation on CPU, offline (plan section 3.9): the smoke pretraining run, then
+End-to-end pretraining -> SFT -> chat evaluation on CPU, offline: the smoke pretraining run, then
 the SFT smoke run from its checkpoint with a :class:`ChatEvalCallback`, then ``matchcake-opt-llm chat-eval`` on 2
 problems of ARC-Easy (categorical) and GSM8K (generative). ``datasets.load_dataset`` serves the tiny fake Hub
 datasets of ``tests/fake_hub.py``.

@@ -1,18 +1,30 @@
-# Pretraining run in the style of nanochat's base_train.py (plan section 3.5).
+# Pretraining run in the style of nanochat's base_train.py.
 #
 #   matchcake-opt-llm fit --config runs/pretrain_example.yaml
 #   matchcake-opt-llm fit --config runs/pretrain_example.yaml --ckpt_path path/to/last.ckpt   # resume a run
 #   matchcake-opt-llm validate --config runs/pretrain_example.yaml --ckpt_path path/to/last.ckpt
 #   matchcake-opt-llm test --config runs/pretrain_example.yaml --ckpt_path path/to/last.ckpt   # test_source or val_source
 #
-# Differences with the plan's YAML: `optimizer` and `lr_scheduler` are blocks of model.init_args (they are
-# constructor arguments of LanguageModel), and vocab_size / tokenizer are never written: they are linked from the
-# top-level tokenizer block.
+# `optimizer` and `lr_scheduler` are blocks of model.init_args (they are constructor arguments of LanguageModel),
+# and vocab_size / tokenizer are never written: they are linked from the top-level tokenizer block.
 seed_everything: 42
 
 tokenizer:
   class_path: matchcake_opt.tokenizers.HFTokenizer
-  init_args: {name_or_path: openai-community/gpt2}   # any Hub id or local tokenizer.json
+  init_args:
+    name_or_path: openai-community/gpt2      # any Hub id or local tokenizer.json
+    bos_token: "<|endoftext|>"               # starts every document (GPT-2's document delimiter)
+    # Markers of the conversation turns (added to the vocabulary when missing). Keep the same tokenizer block in
+    # the pretraining and the SFT configs: the vocabulary, hence the model, must be the same.
+    chat_template:
+      user_start: "<|user_start|>"
+      user_end: "<|user_end|>"
+      assistant_start: "<|assistant_start|>"
+      assistant_end: "<|assistant_end|>"
+      python_start: "<|python_start|>"
+      python_end: "<|python_end|>"
+      output_start: "<|output_start|>"
+      output_end: "<|output_end|>"
 
 data:
   class_path: matchcake_opt.datamodules.PretrainDataModule

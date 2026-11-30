@@ -8,7 +8,7 @@ from typing import Dict, List, Optional, Sequence, Tuple, Union, overload
 import torch
 
 from . import chat_template
-from .chat_template import DEFAULT_CHAT_TEMPLATE, ChatTemplate, Conversation
+from .chat_template import ChatTemplate, Conversation
 
 
 class BaseTokenizer(abc.ABC):
@@ -24,14 +24,15 @@ class BaseTokenizer(abc.ABC):
     vocabulary; adapters add the missing ones after the trained vocabulary, which is why :attr:`vocab_size` can be
     larger than the vocabulary of the wrapped tokenizer.
 
-    :param chat_template: Markers of the conversation turns. ``None`` for :data:`DEFAULT_CHAT_TEMPLATE`.
+    :param chat_template: Markers of the conversation turns, needed to render conversations (SFT, chat
+        evaluation). ``None``: the tokenizer only encodes plain text.
     """
 
     TOKENIZER_NAME = "BaseTokenizer"
 
     def __init__(self, chat_template: Optional[ChatTemplate] = None) -> None:
         self._token_bytes: Optional[torch.Tensor] = None
-        self.chat_template: ChatTemplate = DEFAULT_CHAT_TEMPLATE if chat_template is None else chat_template
+        self.chat_template: Optional[ChatTemplate] = chat_template
 
     # ------------------------------------------------------------------ primitives to implement
 
@@ -144,7 +145,7 @@ class BaseTokenizer(abc.ABC):
         self, conversation: Conversation, max_tokens: Optional[int] = 2048
     ) -> Tuple[List[int], List[int]]:
         """
-        Tokenize a conversation with nanochat's chat template, see
+        Tokenize a conversation with the tokenizer's :attr:`chat_template`, see
         :func:`matchcake_opt.tokenizers.chat_template.render_conversation`.
 
         :return: ``(ids, mask)`` where ``mask[i] == 1`` for the tokens the assistant is trained to produce.
@@ -153,7 +154,7 @@ class BaseTokenizer(abc.ABC):
 
     def render_for_completion(self, conversation: Conversation, max_tokens: Optional[int] = None) -> List[int]:
         """
-        Prompt ending with ``<assistant_start>`` for a conversation whose last (assistant) message is dropped, see
+        Prompt ending with the assistant start marker for a conversation whose last (assistant) message is dropped, see
         :func:`matchcake_opt.tokenizers.chat_template.render_for_completion`.
         """
         return chat_template.render_for_completion(self, conversation, max_tokens=max_tokens)

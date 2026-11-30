@@ -15,7 +15,19 @@ seed_everything: 42
 tokenizer:
   class_path: matchcake_opt.tokenizers.HFTokenizer
   init_args:
-    name_or_path: openai-community/gpt2
+    name_or_path: openai-community/gpt2      # any Hub id or local tokenizer.json
+    bos_token: "<|endoftext|>"               # starts every document (GPT-2's document delimiter)
+    # Markers of the conversation turns (added to the vocabulary when missing). Keep the same tokenizer block in
+    # the pretraining and the SFT configs: the vocabulary, hence the model, must be the same.
+    chat_template:
+      user_start: "<|user_start|>"
+      user_end: "<|user_end|>"
+      assistant_start: "<|assistant_start|>"
+      assistant_end: "<|assistant_end|>"
+      python_start: "<|python_start|>"
+      python_end: "<|python_end|>"
+      output_start: "<|output_start|>"
+      output_end: "<|output_end|>"
 
 data:
   class_path: matchcake_opt.datamodules.SFTDataModule

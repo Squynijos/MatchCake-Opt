@@ -3,7 +3,7 @@ from typing import List, Optional, Union
 from ..datasets.text.packing import PackedConversationStream
 from ..tasks.common import Task, TaskMixture
 from ..tokenizers import BaseTokenizer
-from .pretrain_datamodule import PackedBatchDataModule
+from .language_model_datamodule import LanguageModelDataModule
 
 TaskSpec = Union[Task, List[Task]]
 """A task, or a list of tasks mixed with :class:`~matchcake_opt.tasks.TaskMixture`."""
@@ -19,7 +19,7 @@ def as_task(tasks: Optional[TaskSpec]) -> Optional[Task]:
     return TaskMixture(tasks)
 
 
-class SFTDataModule(PackedBatchDataModule):
+class SFTDataModule(LanguageModelDataModule):
     """
     Supervised fine-tuning data: chat conversations rendered with the tokenizer's chat template and packed into
     ``(inputs, targets)`` batches (nanochat's ``chat_sft.py`` data loader).

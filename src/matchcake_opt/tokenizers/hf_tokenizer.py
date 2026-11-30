@@ -6,7 +6,7 @@ from typing import Dict, List, Optional, Sequence, Union
 from tokenizers import AddedToken, Tokenizer, decoders
 
 from .base_tokenizer import BaseTokenizer
-from .chat_template import BOS_TOKEN, ChatTemplate
+from .chat_template import ChatTemplate
 
 _BYTE_FALLBACK_TOKEN = re.compile(r"^<0x([0-9A-Fa-f]{2})>$")
 
@@ -38,20 +38,21 @@ class HFTokenizer(BaseTokenizer):
 
         tokenizer:
           class_path: matchcake_opt.tokenizers.HFTokenizer
-          init_args: {name_or_path: openai-community/gpt2}
+          init_args:
+            name_or_path: openai-community/gpt2
+            bos_token: "<|endoftext|>"
+            chat_template: {user_start: ..., ...}   # see ChatTemplate
     """
 
     TOKENIZER_NAME = "HFTokenizer"
-    BOS_CANDIDATES = (BOS_TOKEN, "<|endoftext|>", "<|begin_of_text|>", "<s>", "<bos>")
-    """Special tokens recognised as the document delimiter, in order of preference, when ``bos_token`` is not set."""
 
     def __init__(
         self,
         name_or_path: Optional[Union[str, Path]] = None,
         *,
+        bos_token: str,
         tokenizer: Optional[Tokenizer] = None,
         revision: str = "main",
-        bos_token: Optional[str] = None,
         chat_template: Optional[ChatTemplate] = None,
     ):
         """
@@ -59,9 +60,9 @@ class HFTokenizer(BaseTokenizer):
             id. Ignored when ``tokenizer`` is given.
         :param tokenizer: A ready ``tokenizers.Tokenizer``. It is modified in place (special tokens are added).
         :param revision: Hub revision, when loading from the Hub.
-        :param bos_token: Special token that starts every document. Defaults to the first of
-            :attr:`BOS_CANDIDATES` that is a special token of the tokenizer, else ``<|bos|>`` (added).
-        :param chat_template: Markers of the conversation turns (default: nanochat-style markers).
+        :param bos_token: Special token that starts every document (e.g. ``<|endoftext|>`` for GPT-2). Added to the
+            vocabulary if the tokenizer does not have it.
+        :param chat_template: Markers of the conversation turns, needed for SFT and chat evaluation.
         """
         super().__init__(chat_template=chat_template)
         if tokenizer is None:
@@ -72,12 +73,10 @@ class HFTokenizer(BaseTokenizer):
         # text passed to `encode_ordinary` must never be parsed as special tokens
         self.tokenizer.encode_special_tokens = True
 
-        if bos_token is None:
-            existing = self._read_special_tokens()
-            bos_token = next((token for token in self.BOS_CANDIDATES if token in existing), BOS_TOKEN)
         self._bos_token = bos_token
         existing = self._read_special_tokens()
-        missing = [t for t in dict.fromkeys([bos_token, *self.chat_template.special_tokens]) if t not in existing]
+        chat_tokens = self.chat_template.special_tokens if self.chat_template is not None else ()
+        missing = [t for t in dict.fromkeys([bos_token, *chat_tokens]) if t not in existing]
         if missing:
             self.tokenizer.add_special_tokens([AddedToken(t, special=True, normalized=False) for t in missing])
 

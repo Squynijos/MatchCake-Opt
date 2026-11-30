@@ -6,15 +6,16 @@ import torch
 from matchcake_opt.generation import CalculatorTool, safe_eval, use_calculator
 from matchcake_opt.generation.tools import UnsafeExpression
 from matchcake_opt.modules import LanguageModel
-from matchcake_opt.tokenizers.chat_template import (
+from tests.tiny_lm import (
     ASSISTANT_END,
     ASSISTANT_START,
     OUTPUT_END,
     OUTPUT_START,
     PYTHON_END,
     PYTHON_START,
+    ByteTokenizer,
+    ScriptedLM,
 )
-from tests.tiny_lm import ByteTokenizer, ScriptedLM
 
 
 @pytest.mark.parametrize(

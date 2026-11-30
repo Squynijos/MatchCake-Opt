@@ -151,7 +151,12 @@ the model and the backbone's `vocab_size`), `data` (`PretrainDataModule` or `SFT
 `model.init_args`** (not top-level):
 
 ```yaml
-tokenizer: {class_path: matchcake_opt.tokenizers.HFTokenizer, init_args: {name_or_path: openai-community/gpt2}}
+tokenizer:
+  class_path: matchcake_opt.tokenizers.HFTokenizer
+  init_args:
+    name_or_path: openai-community/gpt2
+    bos_token: "<|endoftext|>"
+    chat_template: {user_start: "<|user_start|>", user_end: "<|user_end|>", ...}   # all 8 markers, see runs/
 data:
   class_path: matchcake_opt.datamodules.PretrainDataModule
   init_args: {train_source: ..., val_source: ..., seq_len: 256, device_batch_size: 32, total_batch_size_tokens: 65536}
@@ -169,8 +174,9 @@ trainer: {max_steps: 5000, val_check_interval: 2000, check_val_every_n_epoch: nu
 **Data and tokenizer.** Text comes from `matchcake_opt.datasets.text.TextDataset`, a thin wrapper around
 `datasets.load_dataset`: `path` is a Hub dataset id or a builder (`parquet`, `json`, `text`) with local `data_files`,
 so any dataset is selected in the config. Tokenizers are Hugging Face tokenizers (`HFTokenizer`, any Hub id or
-`tokenizer.json`); the chat markers they need (`<|user_start|>`, ...) are set by an optional `chat_template` and only
-added to the vocabulary when missing.
+`tokenizer.json`). No special token is fixed in the code: the BOS token (`bos_token`) and the chat markers
+(`chat_template`, a `ChatTemplate`, needed for SFT and chat evaluation) are given in the config and added to the
+vocabulary when missing.
 
 **Example configs** in [`runs/`](runs): `pretrain_example.yaml` (ClimbMix shards streamed from the Hub, GPT-2 tokenizer),
 `sft_example.yaml` (nanochat's SmolTalk + MMLU + GSM8K mixture, chat evaluation every 200 steps) and

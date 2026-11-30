@@ -47,7 +47,7 @@ import ast
 import operator
 from typing import Any, Callable, Dict, List, Optional, Sequence, Union
 
-from ..tokenizers.chat_template import DEFAULT_CHAT_TEMPLATE
+from ..tokenizers.chat_template import require_chat_template
 
 Number = Union[int, float]
 
@@ -198,7 +198,7 @@ class CalculatorTool:
     def __init__(self, tokenizer: Any, calculator: Callable[[str], Optional[Any]] = use_calculator):
         self.tokenizer = tokenizer
         self.calculator = calculator
-        template = getattr(tokenizer, "chat_template", DEFAULT_CHAT_TEMPLATE)
+        template = require_chat_template(tokenizer)
         self.python_start = tokenizer.encode_special(template.python_start)
         self.python_end = tokenizer.encode_special(template.python_end)
         self.output_start = tokenizer.encode_special(template.output_start)
