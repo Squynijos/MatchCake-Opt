@@ -1,40 +1,14 @@
 """
 Common interface for the tokenizers used by the language-model pipeline.
-
-The chat rendering logic (``render_conversation`` and ``render_for_completion``) is adapted from
-nanochat (https://github.com/karpathy/nanochat, MIT License, Copyright (c) 2025 Andrej Karpathy).
 """
 
 import abc
-import copy
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union, overload
+from typing import Dict, List, Optional, Sequence, Tuple, Union, overload
 
 import torch
 
-BOS_TOKEN = "<|bos|>"
-USER_START = "<|user_start|>"
-USER_END = "<|user_end|>"
-ASSISTANT_START = "<|assistant_start|>"
-ASSISTANT_END = "<|assistant_end|>"
-PYTHON_START = "<|python_start|>"
-PYTHON_END = "<|python_end|>"
-OUTPUT_START = "<|output_start|>"
-OUTPUT_END = "<|output_end|>"
-
-CHAT_SPECIAL_TOKENS: Tuple[str, ...] = (
-    USER_START,
-    USER_END,
-    ASSISTANT_START,
-    ASSISTANT_END,
-    PYTHON_START,
-    PYTHON_END,
-    OUTPUT_START,
-    OUTPUT_END,
-)
-"""Special tokens needed to render conversations, in the order they are added to a vocabulary that lacks them."""
-
-Conversation = Dict[str, Any]
-"""A conversation: ``{"messages": [{"role": "user" | "assistant" | "system", "content": ...}, ...]}``."""
+from . import chat_template
+from .chat_template import Conversation
 
 
 class BaseTokenizer(abc.ABC):
@@ -163,89 +137,23 @@ class BaseTokenizer(abc.ABC):
             )
         return self._token_bytes.to(device)
 
-    def render_conversation(self, conversation: Conversation, max_tokens: int = 2048) -> Tuple[List[int], List[int]]:
+    def render_conversation(
+        self, conversation: Conversation, max_tokens: Optional[int] = 2048
+    ) -> Tuple[List[int], List[int]]:
         """
-        Tokenize a conversation with the chat template.
+        Tokenize a conversation with nanochat's chat template, see
+        :func:`matchcake_opt.tokenizers.chat_template.render_conversation`.
 
-        Template: ``<bos> <user_start> ... <user_end> <assistant_start> ... <assistant_end> ...``.
-        A leading system message is merged into the first user message. Assistant content is either a string or
-        a list of parts ``{"type": "text" | "python" | "python_output", "text": ...}``; python tool calls are
-        wrapped in ``<python_start>``/``<python_end>`` and tool outputs in ``<output_start>``/``<output_end>``.
-
-        :param conversation: ``{"messages": [...]}`` with alternating user / assistant messages.
-        :param max_tokens: Both outputs are truncated to this length.
-        :return: ``(ids, mask)`` where ``mask[i] == 1`` for the tokens the assistant is trained to produce
-            (assistant text, tool calls and ``<assistant_end>``), and 0 otherwise (prompt and tool outputs).
+        :return: ``(ids, mask)`` where ``mask[i] == 1`` for the tokens the assistant is trained to produce.
         """
-        ids: List[int] = []
-        mask: List[int] = []
+        return chat_template.render_conversation(self, conversation, max_tokens=max_tokens)
 
-        def add_tokens(token_ids: Union[int, List[int]], mask_val: int) -> None:
-            if isinstance(token_ids, int):
-                token_ids = [token_ids]
-            ids.extend(token_ids)
-            mask.extend([mask_val] * len(token_ids))
-
-        messages = conversation["messages"]
-        if len(messages) > 0 and messages[0]["role"] == "system":
-            messages = copy.deepcopy(messages)
-            if len(messages) < 2 or messages[1]["role"] != "user":
-                raise ValueError("A system message must be followed by a user message.")
-            messages[1]["content"] = messages[0]["content"] + "\n\n" + messages[1]["content"]
-            messages = messages[1:]
-        if len(messages) < 1:
-            raise ValueError("A conversation must contain at least one message.")
-
-        add_tokens(self.bos_token_id, 0)
-        for i, message in enumerate(messages):
-            expected_role = "user" if i % 2 == 0 else "assistant"
-            if message["role"] != expected_role:
-                raise ValueError(f"Message {i} is from {message['role']!r} but should be from {expected_role!r}.")
-            content = message["content"]
-            if message["role"] == "user":
-                if not isinstance(content, str):
-                    raise TypeError("User messages must be strings.")
-                add_tokens(self.encode_special(USER_START), 0)
-                add_tokens(self.encode_ordinary(content), 0)
-                add_tokens(self.encode_special(USER_END), 0)
-                continue
-
-            add_tokens(self.encode_special(ASSISTANT_START), 0)
-            if isinstance(content, str):
-                add_tokens(self.encode_ordinary(content), 1)
-            elif isinstance(content, list):
-                for part in content:
-                    part_ids = self.encode_ordinary(part["text"])
-                    if part["type"] == "text":
-                        add_tokens(part_ids, 1)
-                    elif part["type"] == "python":
-                        add_tokens(self.encode_special(PYTHON_START), 1)
-                        add_tokens(part_ids, 1)
-                        add_tokens(self.encode_special(PYTHON_END), 1)
-                    elif part["type"] == "python_output":
-                        # tool outputs come from Python at inference time: never supervised
-                        add_tokens(self.encode_special(OUTPUT_START), 0)
-                        add_tokens(part_ids, 0)
-                        add_tokens(self.encode_special(OUTPUT_END), 0)
-                    else:
-                        raise ValueError(f"Unknown assistant content part type: {part['type']!r}.")
-            else:
-                raise TypeError(f"Unknown assistant content type: {type(content)}.")
-            add_tokens(self.encode_special(ASSISTANT_END), 1)
-
-        return ids[:max_tokens], mask[:max_tokens]
-
-    def render_for_completion(self, conversation: Conversation, max_tokens: int = 2048) -> List[int]:
+    def render_for_completion(self, conversation: Conversation, max_tokens: Optional[int] = None) -> List[int]:
         """
-        Tokenize a conversation whose last message is the assistant's, without that message, and end with
-        ``<assistant_start>`` so the model is primed to write the answer. Used by generative evaluation and RL.
+        Prompt ending with ``<assistant_start>`` for a conversation whose last (assistant) message is dropped, see
+        :func:`matchcake_opt.tokenizers.chat_template.render_for_completion`.
         """
-        messages = conversation["messages"]
-        if len(messages) == 0 or messages[-1]["role"] != "assistant":
-            raise ValueError("The last message must be from the assistant.")
-        conversation = {**conversation, "messages": messages[:-1]}
-        ids, _ = self.render_conversation(conversation, max_tokens=max_tokens)
-        return ids + [self.encode_special(ASSISTANT_START)]
+        return chat_template.render_for_completion(self, conversation, max_tokens=max_tokens)
 
     def _as_token_id(self, token: Union[int, str]) -> int:
         return token if isinstance(token, int) else self.encode_special(token)

@@ -1,10 +1,9 @@
-import pickle
-from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Union
+from typing import Dict, List, Optional, Sequence
 
 import tiktoken
 
-from .base_tokenizer import BOS_TOKEN, CHAT_SPECIAL_TOKENS, BaseTokenizer
+from .base_tokenizer import BaseTokenizer
+from .chat_template import BOS_TOKEN, CHAT_SPECIAL_TOKENS
 
 
 def extend_encoding(encoding: tiktoken.Encoding, new_special_tokens: Sequence[str]) -> tiktoken.Encoding:
@@ -103,39 +102,3 @@ class TiktokenTokenizer(BaseTokenizer):
             return self.encoding.decode_single_token_bytes(token_id)
         except KeyError:  # some encodings have unused ids (e.g. cl100k_base between its special tokens)
             return b""
-
-
-class NanochatTokenizer(TiktokenTokenizer):
-    """
-    Tokenizer trained with nanochat's ``scripts/tok_train.py``.
-
-    nanochat saves its tokenizer as a pickled ``tiktoken.Encoding`` in ``<tokenizer_dir>/tokenizer.pkl``
-    (by default ``~/.cache/nanochat/tokenizer``). It already contains ``<|bos|>`` and the chat special tokens, so
-    token ids match the ones used by nanochat.
-
-    .. warning:: Loading a pickle can run arbitrary code: only load tokenizer directories you trust.
-
-    Example config::
-
-        tokenizer:
-          class_path: matchcake_opt.tokenizers.NanochatTokenizer
-          init_args: {tokenizer_dir: ~/.cache/nanochat/tokenizer}
-    """
-
-    TOKENIZER_NAME = "NanochatTokenizer"
-    PICKLE_FILENAME = "tokenizer.pkl"
-
-    def __init__(self, tokenizer_dir: Union[str, Path], *, num_threads: int = 8):
-        """
-        :param tokenizer_dir: Directory containing ``tokenizer.pkl``.
-        :param num_threads: Threads used to encode batches of texts.
-        """
-        pickle_path = Path(tokenizer_dir).expanduser() / self.PICKLE_FILENAME
-        if not pickle_path.exists():
-            raise FileNotFoundError(f"No nanochat tokenizer found at {pickle_path}.")
-        with open(pickle_path, "rb") as f:
-            encoding = pickle.load(f)
-        if not isinstance(encoding, tiktoken.Encoding):
-            raise TypeError(f"{pickle_path} does not contain a tiktoken.Encoding (got {type(encoding)}).")
-        self.tokenizer_dir = pickle_path.parent
-        super().__init__(name=None, encoding=encoding, bos_token=BOS_TOKEN, num_threads=num_threads)

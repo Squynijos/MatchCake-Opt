@@ -5,7 +5,8 @@ from typing import Dict, List, Optional, Sequence, Union
 
 from tokenizers import AddedToken, Tokenizer, decoders
 
-from .base_tokenizer import BOS_TOKEN, CHAT_SPECIAL_TOKENS, BaseTokenizer
+from .base_tokenizer import BaseTokenizer
+from .chat_template import BOS_TOKEN, CHAT_SPECIAL_TOKENS
 
 _BYTE_FALLBACK_TOKEN = re.compile(r"^<0x([0-9A-Fa-f]{2})>$")
 
@@ -81,6 +82,12 @@ class HFTokenizer(BaseTokenizer):
         self._special_tokens = self._read_special_tokens()
         self._vocab_size = max(self.tokenizer.get_vocab(with_added_tokens=True).values()) + 1
         self._byte_level = isinstance(self.tokenizer.decoder, decoders.ByteLevel)
+
+    def __setstate__(self, state: Dict) -> None:
+        # `encode_special_tokens` is not part of the serialized `tokenizers.Tokenizer`, so it is lost when the
+        # tokenizer is pickled (DataLoader workers, DDP spawn) or deep-copied: set it again.
+        self.__dict__.update(state)
+        self.tokenizer.encode_special_tokens = True
 
     @staticmethod
     def _load(name_or_path: Union[str, Path], revision: str) -> Tokenizer:

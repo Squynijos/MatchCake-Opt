@@ -1,4 +1,8 @@
+import copy
+import pickle
+
 import pytest
+import torch
 from tokenizers import Tokenizer
 
 from matchcake_opt.tokenizers import CHAT_SPECIAL_TOKENS, HFTokenizer
@@ -50,6 +54,19 @@ class TestSpecialTokens:
         ids = tokenizer.encode("<|user_start|> hi")
         assert tokenizer.encode_special("<|user_start|>") not in ids
         assert tokenizer.decode(ids) == "<|user_start|> hi"
+
+
+class TestCopies:
+    """DataLoader workers and DDP spawn pickle the tokenizer: copies must behave like the original."""
+
+    @pytest.mark.parametrize("make_copy", [lambda t: pickle.loads(pickle.dumps(t)), copy.deepcopy])
+    def test_copy_does_not_parse_special_text(self, byte_level_hf_tokenizer, make_copy):
+        tokenizer = HFTokenizer(tokenizer=byte_level_hf_tokenizer)
+        clone = make_copy(tokenizer)
+        text = "<|user_start|> hi"
+        assert clone.encode(text) == tokenizer.encode(text)
+        assert clone.special_tokens == tokenizer.special_tokens
+        assert torch.equal(clone.token_bytes(), tokenizer.token_bytes())
 
 
 class TestByteLevel:

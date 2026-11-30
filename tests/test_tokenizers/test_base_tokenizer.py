@@ -7,6 +7,8 @@ from matchcake_opt.tokenizers import (
     CHAT_SPECIAL_TOKENS,
     BaseTokenizer,
     TiktokenTokenizer,
+    render_conversation,
+    render_for_completion,
 )
 
 
@@ -203,3 +205,33 @@ def test_round_trip_with_real_adapter(tiny_encoding):
         "<|endoftext|><|user_start|>hello<|user_end|><|assistant_start|>hell<|assistant_end|>"
     )
     assert sum(mask) == len(tokenizer.encode("hell")) + 1
+
+
+class TestTruncationOptions:
+    conversation = {"messages": [{"role": "user", "content": "abcdef"}, {"role": "assistant", "content": "xyz"}]}
+
+    def test_render_conversation_without_limit(self, tokenizer):
+        ids, mask = tokenizer.render_conversation({"messages": [{"role": "user", "content": "x" * 3000}]}, None)
+        assert len(ids) == len(mask) == 3000 + 3
+
+    def test_render_for_completion_not_truncated_by_default(self, tokenizer):
+        long = {"messages": [{"role": "user", "content": "x" * 3000}, {"role": "assistant", "content": "a"}]}
+        ids = tokenizer.render_for_completion(long)
+        assert len(ids) == 3000 + 4
+        assert ids[0] == tokenizer.bos_token_id
+
+    def test_render_for_completion_truncates_from_the_left(self, tokenizer):
+        full = tokenizer.render_for_completion(self.conversation)
+        ids = tokenizer.render_for_completion(self.conversation, max_tokens=5)
+        assert ids == full[-5:]
+        assert ids[-1] == tokenizer.encode_special("<|assistant_start|>")
+
+    def test_render_for_completion_rejects_empty_budget(self, tokenizer):
+        with pytest.raises(ValueError):
+            tokenizer.render_for_completion(self.conversation, max_tokens=0)
+
+
+def test_module_functions_match_methods(tokenizer):
+    conversation = {"messages": [{"role": "user", "content": "q"}, {"role": "assistant", "content": "a"}]}
+    assert render_conversation(tokenizer, conversation) == tokenizer.render_conversation(conversation)
+    assert render_for_completion(tokenizer, conversation) == tokenizer.render_for_completion(conversation)

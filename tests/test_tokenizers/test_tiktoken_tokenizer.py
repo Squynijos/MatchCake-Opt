@@ -72,6 +72,12 @@ class TestTiktokenTokenizer:
         text = "hello world, élégant 速い"
         assert int(token_bytes[tokenizer.encode(text)].sum()) == len(text.encode("utf-8"))
 
+    def test_pickle_round_trip(self, tiny_encoding):
+        tokenizer = TiktokenTokenizer(encoding=tiny_encoding)
+        clone = pickle.loads(pickle.dumps(tokenizer))
+        assert clone.encode("hello <|user_start|>") == tokenizer.encode("hello <|user_start|>")
+        assert clone.special_tokens == tokenizer.special_tokens
+
     def test_unused_ids_count_zero_bytes(self):
         encoding = make_tiktoken_encoding(special_tokens={"<|endoftext|>": 262})  # ids 259-261 unused
         tokenizer = TiktokenTokenizer(encoding=encoding)
