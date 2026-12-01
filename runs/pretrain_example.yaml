@@ -13,7 +13,7 @@ tokenizer:
   class_path: matchcake_opt.tokenizers.HFTokenizer
   init_args:
     name_or_path: openai-community/gpt2      # any Hub id or local tokenizer.json
-    bos_token: "<|endoftext|>"               # starts every document (GPT-2's document delimiter)
+    bos_token: "<|bos|>"                     # starts every document (a dedicated token, added to the vocabulary)
     # Markers of the conversation turns (added to the vocabulary when missing). Keep the same tokenizer block in
     # the pretraining and the SFT configs: the vocabulary, hence the model, must be the same.
     chat_template:

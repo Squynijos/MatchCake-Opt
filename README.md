@@ -155,7 +155,7 @@ tokenizer:
   class_path: matchcake_opt.tokenizers.HFTokenizer
   init_args:
     name_or_path: openai-community/gpt2
-    bos_token: "<|endoftext|>"
+    bos_token: "<|bos|>"
     chat_template: {user_start: "<|user_start|>", user_end: "<|user_end|>", ...}   # all 8 markers, see runs/
 data:
   class_path: matchcake_opt.datamodules.PretrainDataModule

@@ -40,7 +40,7 @@ class HFTokenizer(BaseTokenizer):
           class_path: matchcake_opt.tokenizers.HFTokenizer
           init_args:
             name_or_path: openai-community/gpt2
-            bos_token: "<|endoftext|>"
+            bos_token: "<|bos|>"
             chat_template: {user_start: ..., ...}   # see ChatTemplate
     """
 
@@ -60,7 +60,8 @@ class HFTokenizer(BaseTokenizer):
             id. Ignored when ``tokenizer`` is given.
         :param tokenizer: A ready ``tokenizers.Tokenizer``. It is modified in place (special tokens are added).
         :param revision: Hub revision, when loading from the Hub.
-        :param bos_token: Special token that starts every document (e.g. ``<|endoftext|>`` for GPT-2). Added to the
+        :param bos_token: Special token that starts every document (e.g. a dedicated ``<|bos|>``, or a tokenizer's
+            own document delimiter such as GPT-2's ``<|endoftext|>``). Added to the
             vocabulary if the tokenizer does not have it.
         :param chat_template: Markers of the conversation turns, needed for SFT and chat evaluation.
         """
