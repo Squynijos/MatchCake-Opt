@@ -6,7 +6,7 @@
 #       --model.init_args.init_from runs/outputs/smoke_cpu/lightning_logs/version_0/checkpoints/last.ckpt   # 2. SFT
 #   matchcake-opt-llm chat-eval --config runs/sft_smoke_cpu.yaml --tasks "ARC-Easy|GSM8K" --max_problems 2 \
 #       --max_new_tokens 16 --ckpt_path runs/outputs/sft_smoke_cpu/lightning_logs/version_0/checkpoints/last.ckpt  # 3.
-#   (3. downloads the ARC / GSM8K test sets with `datasets`; the tests use tiny offline copies.)
+#   (3. downloads the ARC / GSM8K test sets with `datasets`.)
 #
 # The tokenizer and the backbone block must be the same as the pretraining run's (same vocabulary, same weights
 # shapes). Outputs go to runs/outputs/sft_smoke_cpu/lightning_logs/version_N/.
@@ -47,9 +47,8 @@ model:
   class_path: matchcake_opt.modules.LanguageModel
   init_args:
     backbone:
-      class_path: tests.tiny_lm.TinyLM   # same block as runs/smoke_cpu.yaml
-      init_args:
-        n_embd: 16
+      class_path: matchcake_opt.modules.FermionicLM   # same block as runs/smoke_cpu.yaml
+      init_args: {n_modes: 8, n_layers: 2}
     init_from: null                  # path of the pretraining checkpoint, given on the command line
     optimizer:
       class_path: torch.optim.AdamW

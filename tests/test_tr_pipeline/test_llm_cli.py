@@ -22,9 +22,10 @@ from tests.tiny_lm import ByteTokenizer, TinyLM
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RUNS = REPO_ROOT / "runs"
-SMOKE_CONFIG = RUNS / "smoke_cpu.yaml"
-TRAIN_TEXT = RUNS / "data" / "smoke_train.txt"
-VAL_TEXT = RUNS / "data" / "smoke_val.txt"
+FIXTURES = REPO_ROOT / "tests" / "llm_fixtures"
+SMOKE_CONFIG = FIXTURES / "smoke_cpu.yaml"
+TRAIN_TEXT = FIXTURES / "data" / "smoke_train.txt"
+VAL_TEXT = FIXTURES / "data" / "smoke_val.txt"
 
 
 def smoke_args(subcommand: str, root: Path, *extra: str) -> List[str]:

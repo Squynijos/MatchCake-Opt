@@ -181,7 +181,8 @@ vocabulary when missing.
 **Example configs** in [`runs/`](runs): `pretrain_example.yaml` (ClimbMix shards streamed from the Hub, GPT-2 tokenizer),
 `sft_example.yaml` (nanochat's SmolTalk + MMLU + GSM8K mixture, chat evaluation every 200 steps) and
 `chat_eval_example.yaml` (all `chat-eval` options); the datasets are downloaded on first use. `smoke_cpu.yaml` and
-`sft_smoke_cpu.yaml` are tiny CPU runs on the local text in `runs/data/` (used by the tests).
+`sft_smoke_cpu.yaml` are tiny CPU runs (a few seconds, `FermionicLM`) on the local text in `runs/data/`. The configs
+in `runs/` are examples to copy and edit freely: the tests use their own copies in `tests/llm_fixtures/`.
 
 See [notebooks/llm_pipeline_tutorial.ipynb](notebooks/llm_pipeline_tutorial.ipynb) for a CPU walk-through of the
 whole pipeline (tokenizer, plugging in a backbone, pretraining, sampling, SFT and chat evaluation).

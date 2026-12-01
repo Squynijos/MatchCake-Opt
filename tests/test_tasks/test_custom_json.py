@@ -7,7 +7,7 @@ from matchcake_opt.tasks import CustomJSON, CustomJSONConversations
 from tests.tiny_lm import ByteTokenizer
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SMOKE_CONVERSATIONS = REPO_ROOT / "runs" / "data" / "smoke_conversations.jsonl"
+SMOKE_CONVERSATIONS = REPO_ROOT / "tests" / "llm_fixtures" / "data" / "smoke_conversations.jsonl"
 
 
 def write_lines(path: Path, items) -> Path:

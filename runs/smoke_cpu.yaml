@@ -4,7 +4,8 @@
 #
 # Outputs (resolved config.yaml, fit_metrics.json, samples.jsonl, TensorBoard events, checkpoints/) go to
 # runs/outputs/smoke_cpu/lightning_logs/version_N/.
-# The tokenizer (gpt2) is downloaded once from the Hugging Face Hub; the tests swap it for an offline byte-level tokenizer.
+# The tokenizer (gpt2) is downloaded once from the Hugging Face Hub. The tests use their own copy of this config
+# (tests/llm_fixtures/), so this file can be edited freely.
 seed_everything: 42
 
 # Instantiated once, then linked into data.init_args.tokenizer, model.init_args.tokenizer and
@@ -47,13 +48,9 @@ model:
   class_path: matchcake_opt.modules.LanguageModel
   init_args:
     backbone:
-      # Test-only classical backbone (tests/tiny_lm.py, importable from the repository root).
-      # For a real run use the fermionic reference backbone (or your own model), e.g.:
-      #   class_path: matchcake_opt.modules.FermionicLM
-      #   init_args: {n_modes: 8, n_layers: 2}
-      class_path: tests.tiny_lm.TinyLM
-      init_args:
-        n_embd: 16
+      # The fermionic reference backbone (vocab_size comes from the tokenizer); replace with your own model.
+      class_path: matchcake_opt.modules.FermionicLM
+      init_args: {n_modes: 8, n_layers: 2}
     optimizer:
       class_path: torch.optim.AdamW
       init_args: {lr: 1.0e-2, weight_decay: 0.0}

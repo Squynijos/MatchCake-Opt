@@ -1,7 +1,7 @@
 """
-End-to-end pretraining -> SFT on CPU, offline: the smoke pretraining run (``runs/smoke_cpu.yaml``) for a few steps,
-then ``runs/sft_smoke_cpu.yaml`` from its checkpoint (``--model.init_args.init_from``) on the local conversations
-of ``runs/data/smoke_conversations.jsonl``, with the byte tokenizer and the test-only backbone.
+End-to-end pretraining -> SFT on CPU, offline: the smoke pretraining run (``tests/llm_fixtures/smoke_cpu.yaml``) for a few steps,
+then ``tests/llm_fixtures/sft_smoke_cpu.yaml`` from its checkpoint (``--model.init_args.init_from``) on the local conversations
+of ``tests/llm_fixtures/data/smoke_conversations.jsonl``, with the byte tokenizer and the test-only backbone.
 """
 
 import math
@@ -21,8 +21,9 @@ from tests.test_tr_pipeline.test_llm_cli import run_dir, smoke_args
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RUNS = REPO_ROOT / "runs"
-SFT_CONFIG = RUNS / "sft_smoke_cpu.yaml"
-CONVERSATIONS = RUNS / "data" / "smoke_conversations.jsonl"
+FIXTURES = REPO_ROOT / "tests" / "llm_fixtures"
+SFT_CONFIG = FIXTURES / "sft_smoke_cpu.yaml"
+CONVERSATIONS = FIXTURES / "data" / "smoke_conversations.jsonl"
 
 
 def sft_args(subcommand: str, root: Path, *extra: str) -> List[str]:

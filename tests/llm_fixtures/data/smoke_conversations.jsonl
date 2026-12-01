@@ -1,0 +1,8 @@
+[{"role": "user", "content": "What is the capital of France?"}, {"role": "assistant", "content": "Paris."}]
+[{"role": "user", "content": "What is the opposite of hot?"}, {"role": "assistant", "content": "Cold."}]
+[{"role": "user", "content": "What is the symbol of gold?"}, {"role": "assistant", "content": "Au."}]
+[{"role": "user", "content": "Hi!"}, {"role": "assistant", "content": "Hello! How can I help?"}, {"role": "user", "content": "Who are you?"}, {"role": "assistant", "content": "A tiny chat model."}]
+{"messages": [{"role": "system", "content": "Answer briefly."}, {"role": "user", "content": "Is water wet?"}, {"role": "assistant", "content": "Yes."}]}
+[{"role": "user", "content": "What is 2+3?"}, {"role": "assistant", "content": [{"type": "text", "text": "2+3 = "}, {"type": "python", "text": "2+3"}, {"type": "python_output", "text": "5"}, {"type": "text", "text": "5. #### 5"}]}]
+[{"role": "user", "content": "Name a color."}, {"role": "assistant", "content": "Blue."}]
+[{"role": "user", "content": "Which river flows through Paris?"}, {"role": "assistant", "content": "The Seine."}]
