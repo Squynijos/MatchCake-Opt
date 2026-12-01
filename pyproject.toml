@@ -32,12 +32,19 @@ dependencies = [
     "matchcake>=0.2.2",
     "medmnist (>=3.0.2,<4.0.0)",
     "torch-geometric>=2.7.0",
+    "tokenizers>=0.21.0",
+    "datasets>=3.0.0",
+    "jsonargparse[signatures]>=4.27.7",
 ]
 dynamic = ["readme"]
+
+[project.scripts]
+matchcake-opt-llm = "matchcake_opt.tr_pipeline.llm_cli:main"
 
 [dependency-groups]
 dev = [
     "pytest-cov>=6.1.1,<7",
+    "pyarrow>=17.0.0",  # parquet fixtures of the tests (installed with `datasets` anyway)
     "pytest-json-report>=1.5.0,<2",
     "pytest>=8.3.5,<9",
     "docutils>=0.18.1,<0.20",
@@ -181,11 +188,21 @@ module = [
     "tqdm",
     "pandas",
     "psutil",
+    "matchcake",
+    "matchcake.operations",
     "matchcake.utils",
+    "matchcake.utils.math",
+    "pennylane",
     "torch_geometric.data",
     "torch_geometric.utils",
     "matchcake.utils.torch_utils",
     "torch_geometric.loader",
+    "pyarrow",
+    "pyarrow.parquet",
+    "datasets",
+    "datasets.*",
+    "jsonargparse",
+    "yaml",
 ]
 ignore_missing_imports = true
 

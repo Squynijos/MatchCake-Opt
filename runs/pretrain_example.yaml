@@ -1,0 +1,82 @@
+# Pretraining run in the style of nanochat's base_train.py.
+#
+#   matchcake-opt-llm fit --config runs/pretrain_example.yaml
+#   matchcake-opt-llm fit --config runs/pretrain_example.yaml --ckpt_path path/to/last.ckpt   # resume a run
+#   matchcake-opt-llm validate --config runs/pretrain_example.yaml --ckpt_path path/to/last.ckpt
+#   matchcake-opt-llm test --config runs/pretrain_example.yaml --ckpt_path path/to/last.ckpt   # test_source or val_source
+#
+# `optimizer` and `lr_scheduler` are blocks of model.init_args (they are constructor arguments of LanguageModel),
+# and vocab_size / tokenizer are never written: they are linked from the top-level tokenizer block.
+seed_everything: 42
+
+tokenizer:
+  class_path: matchcake_opt.tokenizers.HFTokenizer
+  init_args:
+    name_or_path: openai-community/gpt2      # any Hub id or local tokenizer.json
+    bos_token: "<|bos|>"                     # starts every document (a dedicated token, added to the vocabulary)
+    # Markers of the conversation turns (added to the vocabulary when missing). Keep the same tokenizer block in
+    # the pretraining and the SFT configs: the vocabulary, hence the model, must be the same.
+    chat_template:
+      user_start: "<|user_start|>"
+      user_end: "<|user_end|>"
+      assistant_start: "<|assistant_start|>"
+      assistant_end: "<|assistant_end|>"
+      python_start: "<|python_start|>"
+      python_end: "<|python_end|>"
+      output_start: "<|output_start|>"
+      output_end: "<|output_end|>"
+
+data:
+  class_path: matchcake_opt.datamodules.PretrainDataModule
+  init_args:
+    # ClimbMix (the dataset nanochat pretrains on), streamed from the Hub: the first 8 shards for training and the
+    # last shard (06542) for validation. Any dataset works: change path / data_files (see TextDataset).
+    train_source:
+      class_path: matchcake_opt.datasets.text.TextDataset
+      init_args: {path: karpathy/climbmix-400b-shuffle, data_files: "shard_0000[0-7].parquet"}
+    val_source:
+      class_path: matchcake_opt.datasets.text.TextDataset
+      init_args: {path: karpathy/climbmix-400b-shuffle, data_files: shard_06542.parquet}
+    seq_len: 256
+    device_batch_size: 32
+    # Tokens per optimizer step over all devices; sets trainer.accumulate_grad_batches
+    # (65536 / (32 * 256 * world_size) = 8 on one GPU). Single source of truth: do not set accumulate_grad_batches.
+    total_batch_size_tokens: 65536
+    num_workers: 2
+    pin_memory: true
+
+model:
+  class_path: matchcake_opt.modules.LanguageModel
+  init_args:
+    backbone:
+      # The fermionic reference backbone (vocab_size is filled in from the tokenizer). Any module with
+      # forward(ids (B, T)) -> logits (B, T, V) and a `vocab_size` argument works, e.g. your own model:
+      #   class_path: my_project.models.MyFermionicLM      # importable from the directory the command runs in
+      class_path: matchcake_opt.modules.FermionicLM
+      init_args: {n_modes: 16, n_layers: 4, readout: pairs}
+    optimizer:
+      class_path: torch.optim.AdamW
+      init_args: {lr: 1.0e-3, weight_decay: 0.0}
+    lr_scheduler:
+      class_path: matchcake_opt.optim.WarmupWarmdownLR
+      init_args: {warmup_steps: 40, warmdown_ratio: 0.65, final_lr_frac: 0.05}   # total_steps <- trainer.max_steps
+    compile: false
+
+trainer:
+  accelerator: auto
+  devices: 1                       # e.g. 8 with strategy: ddp
+  precision: 32-true
+  default_root_dir: runs/outputs/pretrain_example
+  max_steps: 5000                  # optimizer steps
+  # Counted in micro-batches (train stream is infinite): 2000 = every 250 optimizer steps with 8 accumulation steps.
+  val_check_interval: 2000
+  check_val_every_n_epoch: null
+  limit_val_batches: 40            # nanochat --eval-tokens = 40 * 32 * 256 tokens
+  log_every_n_steps: 10
+  callbacks:
+    - class_path: lightning.pytorch.callbacks.LearningRateMonitor
+      init_args: {logging_interval: step}
+    - class_path: lightning.pytorch.callbacks.ModelCheckpoint
+      init_args: {every_n_train_steps: 1000, save_last: true, save_top_k: -1}
+    - class_path: matchcake_opt.lightning_callbacks.SamplingCallback
+      init_args: {every_n_steps: 1000}

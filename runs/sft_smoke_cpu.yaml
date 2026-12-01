@@ -1,0 +1,76 @@
+# Tiny CPU smoke test of supervised fine-tuning (SFT): a few optimizer steps on 8 local conversations, starting from
+# a checkpoint of the pretraining smoke run (runs/smoke_cpu.yaml).
+#
+#   matchcake-opt-llm fit --config runs/smoke_cpu.yaml                       # 1. pretrain (from the repository root)
+#   matchcake-opt-llm fit --config runs/sft_smoke_cpu.yaml \
+#       --model.init_args.init_from runs/outputs/smoke_cpu/lightning_logs/version_0/checkpoints/last.ckpt   # 2. SFT
+#   matchcake-opt-llm chat-eval --config runs/sft_smoke_cpu.yaml --tasks "ARC-Easy|GSM8K" --max_problems 2 \
+#       --max_new_tokens 16 --ckpt_path runs/outputs/sft_smoke_cpu/lightning_logs/version_0/checkpoints/last.ckpt  # 3.
+#   (3. downloads the ARC / GSM8K test sets with `datasets`.)
+#
+# The tokenizer and the backbone block must be the same as the pretraining run's (same vocabulary, same weights
+# shapes). Outputs go to runs/outputs/sft_smoke_cpu/lightning_logs/version_N/.
+seed_everything: 42
+
+tokenizer:
+  class_path: matchcake_opt.tokenizers.HFTokenizer
+  init_args:
+    name_or_path: openai-community/gpt2      # any Hub id or local tokenizer.json
+    bos_token: "<|bos|>"                     # starts every document (a dedicated token, added to the vocabulary)
+    # Markers of the conversation turns (added to the vocabulary when missing). Keep the same tokenizer block in
+    # the pretraining and the SFT configs: the vocabulary, hence the model, must be the same.
+    chat_template:
+      user_start: "<|user_start|>"
+      user_end: "<|user_end|>"
+      assistant_start: "<|assistant_start|>"
+      assistant_end: "<|assistant_end|>"
+      python_start: "<|python_start|>"
+      python_end: "<|python_end|>"
+      output_start: "<|output_start|>"
+      output_end: "<|output_end|>"
+
+data:
+  class_path: matchcake_opt.datamodules.SFTDataModule
+  init_args:
+    train_tasks:
+      - class_path: matchcake_opt.tasks.CustomJSONConversations
+        init_args: {path: runs/data/smoke_conversations.jsonl}
+    val_tasks:
+      - class_path: matchcake_opt.tasks.CustomJSONConversations
+        init_args: {path: runs/data/smoke_conversations.jsonl, stop: 4}
+    seq_len: 32
+    device_batch_size: 2
+    total_batch_size_tokens: 128     # 2 micro-batches of 2 x 32 tokens (sets trainer.accumulate_grad_batches)
+    buffer_size: 8
+
+model:
+  class_path: matchcake_opt.modules.LanguageModel
+  init_args:
+    backbone:
+      class_path: matchcake_opt.modules.FermionicLM   # same block as runs/smoke_cpu.yaml
+      init_args: {n_modes: 8, n_layers: 2}
+    init_from: null                  # path of the pretraining checkpoint, given on the command line
+    optimizer:
+      class_path: torch.optim.AdamW
+      init_args: {lr: 8.0e-3, weight_decay: 0.0}    # nanochat: 0.8 x the pretraining learning rate
+    lr_scheduler:
+      class_path: matchcake_opt.optim.WarmupWarmdownLR
+      init_args: {warmup_steps: 0, warmdown_ratio: 0.5, final_lr_frac: 0.0}   # nanochat's SFT schedule
+
+trainer:
+  accelerator: cpu
+  devices: 1
+  precision: 32-true
+  default_root_dir: runs/outputs/sft_smoke_cpu
+  max_steps: 4                      # optimizer steps
+  val_check_interval: 4             # micro-batches (the train stream is infinite)
+  check_val_every_n_epoch: null
+  limit_val_batches: 2
+  num_sanity_val_steps: 0
+  log_every_n_steps: 1
+  enable_progress_bar: false
+  callbacks:
+    - class_path: lightning.pytorch.callbacks.LearningRateMonitor
+      init_args: {logging_interval: step}
+    - class_path: lightning.pytorch.callbacks.ModelCheckpoint
+      init_args: {every_n_train_steps: 2, save_last: true, save_top_k: -1}

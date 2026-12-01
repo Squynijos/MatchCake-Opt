@@ -1,0 +1,65 @@
+# Test fixture (used by tests/test_tr_pipeline): the pretraining smoke run, offline, with the test-only byte
+# tokenizer and classical backbone. The user-facing version is runs/smoke_cpu.yaml.
+seed_everything: 42
+
+# Instantiated once, then linked into data.init_args.tokenizer, model.init_args.tokenizer and
+# model.init_args.backbone.init_args.vocab_size (do not set those three in this file).
+tokenizer:
+  class_path: tests.tiny_lm.ByteTokenizer   # offline: one token per byte, BOS + the chat markers of the tests
+
+data:
+  class_path: matchcake_opt.datamodules.PretrainDataModule
+  init_args:
+    train_source:
+      class_path: matchcake_opt.datasets.text.TextDataset
+      init_args: {path: text, data_files: tests/llm_fixtures/data/smoke_train.txt}   # "text" builder: one document per line
+    val_source:
+      class_path: matchcake_opt.datasets.text.TextDataset
+      init_args: {path: text, data_files: tests/llm_fixtures/data/smoke_val.txt}
+    seq_len: 32
+    device_batch_size: 2
+    # 128 tokens per optimizer step = 2 micro-batches of 2 x 32 tokens: trainer.accumulate_grad_batches is set
+    # to 2 by the datamodule (do not set it in the trainer block).
+    total_batch_size_tokens: 128
+    buffer_size: 16
+    tokenizer_batch_size: 16
+
+model:
+  class_path: matchcake_opt.modules.LanguageModel
+  init_args:
+    backbone:
+      # Test-only classical backbone (tests/tiny_lm.py).
+      class_path: tests.tiny_lm.TinyLM
+      init_args:
+        n_embd: 16
+    optimizer:
+      class_path: torch.optim.AdamW
+      init_args: {lr: 1.0e-2, weight_decay: 0.0}
+    lr_scheduler:
+      class_path: matchcake_opt.optim.WarmupWarmdownLR
+      # total_steps is left unset: LanguageModel takes it from trainer.max_steps.
+      init_args: {warmup_steps: 2, warmdown_ratio: 0.5, final_lr_frac: 0.05}
+
+trainer:
+  accelerator: cpu
+  devices: 1
+  precision: 32-true
+  default_root_dir: runs/outputs/tests/smoke_cpu
+  max_steps: 6                      # optimizer steps
+  # The train stream is infinite: validation is scheduled in *micro-batches* (here 4 = 2 optimizer steps).
+  val_check_interval: 4
+  check_val_every_n_epoch: null
+  limit_val_batches: 2
+  num_sanity_val_steps: 0
+  log_every_n_steps: 1
+  enable_progress_bar: false
+  callbacks:
+    - class_path: lightning.pytorch.callbacks.LearningRateMonitor
+      init_args: {logging_interval: step}
+    - class_path: lightning.pytorch.callbacks.ModelCheckpoint
+      init_args: {every_n_train_steps: 3, save_last: true, save_top_k: -1}
+    - class_path: matchcake_opt.lightning_callbacks.SamplingCallback
+      init_args:
+        every_n_steps: 3
+        max_new_tokens: 8
+        prompts: ["The capital of France is", "The opposite of hot is"]
