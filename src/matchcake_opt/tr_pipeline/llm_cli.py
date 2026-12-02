@@ -282,8 +282,6 @@ class LLMPipelineCLI(LightningCLI):
         batch_size: int = 8,
         num_samples: int = 1,
         max_new_tokens: int = 512,
-        temperature: float = 0.0,
-        top_k: Optional[int] = 50,
         seed: Optional[int] = 42,
         max_problems: Optional[int] = None,
         max_generative_problems: Optional[int] = None,
@@ -295,8 +293,8 @@ class LLMPipelineCLI(LightningCLI):
         """
         Evaluate a chat model: per-task accuracy on ARC-Easy, ARC-Challenge, MMLU, GSM8K, HumanEval.
 
-        Categorical tasks use the answer-letter logits, generative tasks sample completions (with the calculator
-        tool) and check them; see :func:`~matchcake_opt.evaluation.run_chat_eval`. Launched with ``torchrun``,
+        Categorical tasks compare the log-probabilities of the answer letters, generative tasks sample completions
+        (with the calculator tool) and check them; see :func:`~matchcake_opt.evaluation.run_chat_eval`. Launched with ``torchrun``,
         problems are sharded across the processes.
 
         :param tasks: Task names separated by ``|`` (e.g. ``"ARC-Easy|GSM8K"``), see
@@ -306,8 +304,6 @@ class LLMPipelineCLI(LightningCLI):
         :param batch_size: Problems per forward pass for categorical tasks.
         :param num_samples: Completions per problem for generative tasks (a problem passes if any passes).
         :param max_new_tokens: Maximum generated tokens per completion.
-        :param temperature: Sampling temperature (0: greedy).
-        :param top_k: Top-k sampling.
         :param seed: Base sampling seed (problem i uses seed + i).
         :param max_problems: Problems per task, the first ones (None or negative: all).
         :param max_generative_problems: Problems per generative task (None: max_problems).
@@ -339,8 +335,6 @@ class LLMPipelineCLI(LightningCLI):
                 batch_size=batch_size,
                 num_samples=num_samples,
                 max_new_tokens=max_new_tokens,
-                temperature=temperature,
-                top_k=top_k,
                 seed=seed,
                 max_problems=max_problems,
                 max_generative_problems=max_generative_problems,
@@ -361,8 +355,6 @@ class LLMPipelineCLI(LightningCLI):
                         "batch_size": batch_size,
                         "num_samples": num_samples,
                         "max_new_tokens": max_new_tokens,
-                        "temperature": temperature,
-                        "top_k": top_k,
                         "seed": seed,
                         "max_problems": max_problems,
                         "max_generative_problems": max_generative_problems,

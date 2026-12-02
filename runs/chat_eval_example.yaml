@@ -12,8 +12,6 @@ tasks: ARC-Easy|ARC-Challenge|MMLU|GSM8K|HumanEval   # nanochat's tasks; any sub
 batch_size: 8                 # problems per forward pass (categorical tasks)
 num_samples: 1                # completions per problem (generative tasks, pass@k)
 max_new_tokens: 512
-temperature: 0.0              # greedy
-top_k: 50
 seed: 42
 max_problems: null            # null: all problems of every task
 max_generative_problems: null # null: max_problems

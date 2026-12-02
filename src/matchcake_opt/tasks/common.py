@@ -41,7 +41,7 @@ from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple, Union
 from ..tokenizers.chat_template import Conversation
 
 EVAL_TYPES = ("categorical", "generative")
-"""Values of :attr:`Task.eval_type`: answer-letter logits (categorical) or sampled completions (generative)."""
+"""Values of :attr:`Task.eval_type`: log-probabilities of the answer letters (categorical) or sampled completions (generative)."""
 
 HUB_SHUFFLE_SEED = 42
 """Seed of the deterministic shuffle of every Hub dataset (nanochat's), so slices such as ``stop=5200`` are random
@@ -109,7 +109,7 @@ class Task:
 
     @property
     def eval_type(self) -> str:
-        """``"categorical"`` (answer-letter logits) or ``"generative"`` (sampled completion); see :data:`EVAL_TYPES`."""
+        """``"categorical"`` (log-probabilities of the answer letters) or ``"generative"`` (sampled completion); see :data:`EVAL_TYPES`."""
         raise NotImplementedError(f"{type(self).__name__} is not an evaluation task.")
 
     def num_examples(self) -> int:

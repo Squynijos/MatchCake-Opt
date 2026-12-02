@@ -1,9 +1,10 @@
 """
 Chat evaluation: per-task accuracy of a chat model on nanochat's benchmarks.
 
-- **Categorical** tasks (ARC-Easy, ARC-Challenge, MMLU): one forward pass per batch of prompts; the answer is the
-  argmax of the logits at the last prompt position (right after ``<|assistant_start|>``), restricted to the token
-  ids of the answer letters of each question.
+- **Categorical** tasks (ARC-Easy, ARC-Challenge, MMLU): for each answer letter of a question, the
+  log-probability of that letter right after the prompt (``model(ids, targets)`` with the letter as target of the
+  last prompt position); the answer is the most probable letter. The first letter calls the model, the others use
+  the backbone's ``measure_last`` hook when it has one (same circuits, measured again), else call it again.
 - **Generative** tasks (GSM8K, HumanEval): completions are sampled with
   :meth:`~matchcake_opt.modules.LanguageModel.generate` (no KV cache unless the backbone has ``generate_step``),
   with the calculator tool (:class:`~matchcake_opt.generation.tools.CalculatorTool`) executing the model's
@@ -298,7 +299,10 @@ def run_categorical_eval(
     Categorical evaluation of this rank's share of the problems (batches ``rank, rank + world_size, ...``).
 
     Prompts of a batch are right-padded with BOS (the padded positions are after the answer position, so they do
-    not influence it in a causal model).
+    not influence it in a causal model). Candidate ``j`` of every question of the batch is scored at once: the
+    target of the last prompt position is that letter (the other targets are BOS and not read). The first candidate
+    calls ``model(ids, targets)``; the next ones call the backbone's ``measure_last(targets)`` hook when it exists
+    (the circuits of that call measured again), else ``model(ids, targets)`` again.
 
     :return: Local ``(num_passed, num_problems, num_truncated)``.
     """
@@ -306,6 +310,7 @@ def run_categorical_eval(
         raise ValueError(f"batch_size must be >= 1, got {batch_size}.")
     device = model_device(model)
     bos = tokenizer.bos_token_id
+    measure_last = getattr(getattr(model, "backbone", model), "measure_last", None)
     num_problems = num_problems_to_run(task, max_problems)
     num_batches = -(-num_problems // batch_size)
     cache: Dict[str, int] = {}
@@ -319,13 +324,26 @@ def run_categorical_eval(
             prompts.append(ids)
             num_truncated += int(truncated)
         max_length = max(len(ids) for ids in prompts)
-        padded = [ids + [bos] * (max_length - len(ids)) for ids in prompts]
-        logits = model(torch.tensor(padded, dtype=torch.long, device=device))  # (B, T, V)
-        for row, (conversation, ids) in enumerate(zip(conversations, prompts)):
-            letters = conversation["letters"]
-            candidates = letter_token_ids(tokenizer, letters, cache)
-            focus = logits[row, len(ids) - 1, candidates]
-            predicted = letters[int(focus.argmax(dim=-1).item())]
+        inputs = torch.tensor(
+            [ids + [bos] * (max_length - len(ids)) for ids in prompts], dtype=torch.long, device=device
+        )
+        rows = torch.arange(len(prompts), device=device)
+        answer_positions = torch.tensor([len(ids) - 1 for ids in prompts], device=device)
+        candidates = [letter_token_ids(tokenizer, conversation["letters"], cache) for conversation in conversations]
+        num_candidates = max(len(c) for c in candidates)
+        scores = torch.full((len(prompts), num_candidates), float("-inf"), device=device)
+        for j in range(num_candidates):
+            letter_ids = torch.tensor([c[j] if j < len(c) else bos for c in candidates], device=device)
+            targets = torch.full_like(inputs, bos)
+            targets[rows, answer_positions] = letter_ids
+            if j > 0 and measure_last is not None:
+                log_probs = measure_last(targets)
+            else:
+                log_probs = model(inputs, targets)
+            has_candidate = torch.tensor([j < len(c) for c in candidates], device=device)
+            scores[:, j] = torch.where(has_candidate, log_probs[rows, answer_positions].float(), scores[:, j])
+        for row, conversation in enumerate(conversations):
+            predicted = conversation["letters"][int(scores[row].argmax().item())]
             num_passed += int(task.evaluate(conversation, predicted))
             total += 1
     return num_passed, total, num_truncated
@@ -337,8 +355,6 @@ def run_generative_eval(
     tokenizer: Any,
     num_samples: int = 1,
     max_new_tokens: int = 512,
-    temperature: float = 0.0,
-    top_k: Optional[int] = 50,
     seed: Optional[int] = 42,
     max_problems: Optional[int] = None,
     max_prompt_tokens: Optional[int] = None,
@@ -375,8 +391,6 @@ def run_generative_eval(
         out = generate(
             [prompt] * num_samples,
             max_new_tokens=max_new_tokens,
-            temperature=temperature,
-            top_k=top_k,
             seed=None if seed is None else seed + index,
             stop_token_ids=stop_ids,
             max_context=max_context,
@@ -404,8 +418,6 @@ def evaluate_task(
     batch_size: int = 8,
     num_samples: int = 1,
     max_new_tokens: int = 512,
-    temperature: float = 0.0,
-    top_k: Optional[int] = 50,
     seed: Optional[int] = 42,
     max_problems: Optional[int] = None,
     max_prompt_tokens: Optional[int] = None,
@@ -445,8 +457,6 @@ def evaluate_task(
             tokenizer,
             num_samples=num_samples,
             max_new_tokens=max_new_tokens,
-            temperature=temperature,
-            top_k=top_k,
             seed=seed,
             max_problems=max_problems,
             max_prompt_tokens=max_prompt_tokens,
@@ -477,8 +487,6 @@ def run_chat_eval(
     batch_size: int = 8,
     num_samples: int = 1,
     max_new_tokens: int = 512,
-    temperature: float = 0.0,
-    top_k: Optional[int] = 50,
     seed: Optional[int] = 42,
     max_problems: Optional[int] = None,
     max_generative_problems: Optional[int] = None,
@@ -494,14 +502,13 @@ def run_chat_eval(
     """
     Evaluate a chat model on several tasks, one after the other (nanochat's ``chat_eval.py``).
 
-    :param model: A :class:`~matchcake_opt.modules.LanguageModel` (``model(ids) -> logits`` and ``generate``).
+    :param model: A :class:`~matchcake_opt.modules.LanguageModel` (``model(ids, targets) -> log-probabilities``
+        and ``generate``).
     :param tokenizer: Its tokenizer (chat template).
     :param tasks: ``"ARC-Easy|GSM8K"``, a list of registered names, or a mapping ``name -> Task``.
     :param batch_size: Problems per forward pass for categorical tasks.
     :param num_samples: Completions per problem for generative tasks (pass@``num_samples``).
     :param max_new_tokens: Maximum generated tokens per completion.
-    :param temperature: Sampling temperature (``0``: greedy, nanochat's default).
-    :param top_k: Top-k sampling (nanochat: 50).
     :param seed: Base seed; problem ``i`` is sampled with ``seed + i``.
     :param max_problems: Evaluate only the first ``max_problems`` problems of every task (``None`` / negative: all).
     :param max_generative_problems: Same for generative tasks only (``None``: ``max_problems``).
@@ -541,8 +548,6 @@ def run_chat_eval(
                 batch_size=batch_size,
                 num_samples=num_samples,
                 max_new_tokens=max_new_tokens,
-                temperature=temperature,
-                top_k=top_k,
                 seed=seed,
                 max_problems=limit,
                 max_prompt_tokens=max_prompt_tokens,

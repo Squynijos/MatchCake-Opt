@@ -6,10 +6,11 @@ import torch
 from matchcake_opt.tokenizers import (
     BaseTokenizer,
     ChatTemplate,
-    HFTokenizer,
+    JsonTokenizer,
     render_conversation,
     render_for_completion,
 )
+from tests.test_tokenizers.conftest import save, train_byte_level
 from tests.tiny_lm import CHAT_TEMPLATE
 
 
@@ -201,8 +202,8 @@ class TestRenderForCompletion:
             tokenizer.render_for_completion({"messages": [{"role": "user", "content": "q"}]})
 
 
-def test_round_trip_with_real_adapter(byte_level_hf_tokenizer):
-    tokenizer = HFTokenizer(tokenizer=byte_level_hf_tokenizer, bos_token="<|endoftext|>", chat_template=CHAT_TEMPLATE)
+def test_round_trip_with_real_adapter(byte_level_json):
+    tokenizer = JsonTokenizer(byte_level_json, bos_token="<|endoftext|>", chat_template=CHAT_TEMPLATE)
     conversation = {"messages": [{"role": "user", "content": "hello"}, {"role": "assistant", "content": "hell"}]}
     ids, mask = tokenizer.render_conversation(conversation)
     assert tokenizer.decode(ids) == (
@@ -241,7 +242,7 @@ def test_module_functions_match_methods(tokenizer):
     assert render_for_completion(tokenizer, conversation) == tokenizer.render_for_completion(conversation)
 
 
-def test_custom_chat_template(byte_level_hf_tokenizer):
+def test_custom_chat_template(tmp_path):
     template = ChatTemplate(
         user_start="<|im_start|>user",
         user_end="<|im_end|>",
@@ -252,10 +253,11 @@ def test_custom_chat_template(byte_level_hf_tokenizer):
         output_start="<|output_start|>",
         output_end="<|output_end|>",
     )
-    tokenizer = HFTokenizer(tokenizer=byte_level_hf_tokenizer, bos_token="<|endoftext|>", chat_template=template)
+    path = save(train_byte_level(["<|endoftext|>", *template.special_tokens]), tmp_path / "tokenizer.json")
+    tokenizer = JsonTokenizer(path, bos_token="<|endoftext|>", chat_template=template)
     assert tokenizer.chat_template is template
     assert set(template.special_tokens) <= set(tokenizer.special_tokens)
-    assert "<|user_start|>" not in tokenizer.special_tokens  # only the template's markers are added
+    assert "<|user_start|>" not in tokenizer.special_tokens
     conversation = {"messages": [{"role": "user", "content": "hello"}, {"role": "assistant", "content": "hell"}]}
     ids, mask = tokenizer.render_conversation(conversation)
     assert tokenizer.decode(ids) == "<|endoftext|><|im_start|>userhello<|im_end|><|im_start|>bothell<|assistant_end|>"
@@ -269,9 +271,8 @@ def test_chat_template_markers_deduplicated():
     assert template.special_tokens.count("<|end|>") == 1
 
 
-def test_no_chat_template(byte_level_hf_tokenizer):
-    tokenizer = HFTokenizer(tokenizer=byte_level_hf_tokenizer, bos_token="<|endoftext|>")
+def test_no_chat_template(byte_level_json_without_chat):
+    tokenizer = JsonTokenizer(byte_level_json_without_chat, bos_token="<|endoftext|>")
     assert tokenizer.chat_template is None
-    assert "<|user_start|>" not in tokenizer.special_tokens  # no chat marker is added
     with pytest.raises(ValueError, match="chat_template"):
         tokenizer.render_conversation({"messages": [{"role": "user", "content": "hi"}]})

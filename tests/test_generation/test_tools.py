@@ -142,7 +142,7 @@ class TestGenerateWithTool:
         prompt = ids(tokenizer, "q", ASSISTANT_START)
         stop = [tokenizer.encode_special(ASSISTANT_END)]
         tool = CalculatorTool(tokenizer)
-        out = model.generate(prompt, max_new_tokens=40, temperature=0.0, stop_token_ids=stop, on_token=tool)
+        out = model.generate(prompt, max_new_tokens=40, stop_token_ids=stop, on_token=tool)
         text = tokenizer.decode(out[0, len(prompt) :].tolist())
         assert text == "a <|python_start|>3*2<|python_end|><|output_start|>6<|output_end|> done<|assistant_end|>"
         assert tool.calls == [{"row": 0, "expression": "3*2", "result": 6}]
@@ -151,7 +151,7 @@ class TestGenerateWithTool:
         script = ids(tokenizer, PYTHON_START, "3*2", PYTHON_END, "?")
         model = self.make_model(tokenizer, script)
         prompt = ids(tokenizer, "q", ASSISTANT_START)
-        out = model.generate(prompt, max_new_tokens=6, temperature=0.0)
+        out = model.generate(prompt, max_new_tokens=6)
         assert out[0, len(prompt) :].tolist() == script
 
     def test_forced_tokens_take_precedence_over_a_sampled_stop(self, tokenizer):
@@ -159,9 +159,7 @@ class TestGenerateWithTool:
         script = ids(tokenizer, PYTHON_START, "1+1", PYTHON_END) + [end] * 3 + ids(tokenizer, "!")
         model = self.make_model(tokenizer, script)
         prompt = ids(tokenizer, "q", ASSISTANT_START)
-        out = model.generate(
-            prompt, max_new_tokens=20, temperature=0.0, stop_token_ids=[end], on_token=CalculatorTool(tokenizer)
-        )
+        out = model.generate(prompt, max_new_tokens=20, stop_token_ids=[end], on_token=CalculatorTool(tokenizer))
         generated = out[0, len(prompt) :].tolist()
         assert generated[-5:] == ids(tokenizer, OUTPUT_START, "2", OUTPUT_END, "!") + [end]  # the 3 ends were replaced
 
@@ -173,7 +171,6 @@ class TestGenerateWithTool:
         model.generate(
             [prompt, prompt],
             max_new_tokens=10,
-            temperature=0.0,
             stop_token_ids=[end],
             on_token=lambda row, token: calls.append((row, token)) or [],
         )
@@ -185,7 +182,7 @@ class TestGenerateWithTool:
         model = LanguageModel(backbone=TinyLMWithHooks(vocab_size=tokenizer.vocab_size))
         prompt = ids(tokenizer, "q", ASSISTANT_START)
         tool = CalculatorTool(tokenizer)
-        out = model.generate(prompt, max_new_tokens=5, temperature=1.0, seed=0, on_token=tool)
+        out = model.generate(prompt, max_new_tokens=5, seed=0, on_token=tool)
         assert out.shape == (1, len(prompt) + 5)
         assert model.backbone.generate_step_calls == 5
         assert torch.all(out[0, : len(prompt)] == torch.tensor(prompt))

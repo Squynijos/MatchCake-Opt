@@ -12,13 +12,13 @@ from .chat_template import (
     render_conversation,
     render_for_completion,
 )
-from .hf_tokenizer import HFTokenizer
+from .json_tokenizer import JsonTokenizer
 
 __all__ = [
     "BaseTokenizer",
     "ChatTemplate",
     "Conversation",
-    "HFTokenizer",
+    "JsonTokenizer",
     "render_conversation",
     "render_for_completion",
 ]

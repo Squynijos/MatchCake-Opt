@@ -1,6 +1,6 @@
 """
-Text generation helpers for the language-model pipeline: next-token sampling, the calculator tool used while
-sampling chat answers, and the sandbox that runs generated code (HumanEval).
+Text generation helpers for the language-model pipeline: the calculator tool used while sampling chat answers,
+and the sandbox that runs generated code (HumanEval). Next tokens are sampled by the backbone itself.
 """
 
 from .code_sandbox import (
@@ -9,7 +9,6 @@ from .code_sandbox import (
     execute_code,
     is_supported_platform,
 )
-from .sampling import sample_next_token
 from .tools import CalculatorTool, safe_eval, use_calculator
 
 __all__ = [
@@ -19,6 +18,5 @@ __all__ = [
     "execute_code",
     "is_supported_platform",
     "safe_eval",
-    "sample_next_token",
     "use_calculator",
 ]

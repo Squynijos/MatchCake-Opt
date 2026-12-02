@@ -125,12 +125,17 @@ MatchCake-Opt can pretrain, fine-tune and evaluate a language model the way
 PyTorch Lightning and driven by one YAML file per run. The pipeline is model-agnostic: you bring the model
 (typically a fermionic one built with MatchCake); no classical GPT is shipped.
 
-**Model contract.** `matchcake_opt.modules.LanguageModel` wraps a *backbone*: any causal `torch.nn.Module` with
-`forward(ids: LongTensor (B, T)) -> logits (B, T, V)`. From the command line it must also accept a `vocab_size`
-constructor argument (filled in from the tokenizer). Optional hooks, used only if present:
-`generate_step(ids, cache) -> (logits, cache)` (incremental decoding), `param_groups(**kwargs)` (optimizer groups),
-`num_flops_per_token()` (throughput / MFU metrics). `matchcake_opt.modules.FermionicLM`, a small recurrent
-matchgate-circuit language model, is provided as a reference backbone.
+**Model contract.** `matchcake_opt.modules.LanguageModel` wraps a *backbone*: any causal `torch.nn.Module` whose
+`forward` has two modes, chosen by whether `targets` is given:
+`forward(ids (B, T), targets (B, T)) -> log p(targets) (B, T)` (training, validation, multiple-choice evaluation:
+only the probability of the target token is computed, never the whole distribution) and
+`forward(ids (B, T)) -> next token (B,)` sampled from the model (generation). From the command line it must also
+accept a `vocab_size` constructor argument (filled in from the tokenizer). Optional hooks, used only if present:
+`generate_step(ids, cache) -> (next_ids, cache)` (incremental decoding), `measure_last(targets=None)` (measure the
+circuits of the last `forward` again, to score several answers of one prompt), `param_groups(**kwargs)` (optimizer
+groups), `num_flops_per_token()` (throughput / MFU metrics). `matchcake_opt.modules.FermionicLM` is provided as a
+reference backbone: a recurrent matchgate circuit whose token is the measured bit string of its token modes (the
+vocabulary size must be a power of two).
 
 **Stages.** Pretraining (val loss and bits-per-byte, samples) -> supervised fine-tuning on chat conversations ->
 chat evaluation (ARC, MMLU, GSM8K with calculator tool calls, HumanEval on Linux):
@@ -152,9 +157,9 @@ the model and the backbone's `vocab_size`), `data` (`PretrainDataModule` or `SFT
 
 ```yaml
 tokenizer:
-  class_path: matchcake_opt.tokenizers.HFTokenizer
+  class_path: matchcake_opt.tokenizers.JsonTokenizer
   init_args:
-    name_or_path: openai-community/gpt2
+    path: runs/data/tokenizer.json
     bos_token: "<|bos|>"
     chat_template: {user_start: "<|user_start|>", user_end: "<|user_end|>", ...}   # all 8 markers, see runs/
 data:
@@ -163,7 +168,7 @@ data:
 model:
   class_path: matchcake_opt.modules.LanguageModel
   init_args:
-    backbone: {class_path: matchcake_opt.modules.FermionicLM, init_args: {n_modes: 16, n_layers: 4}}  # or your model
+    backbone: {class_path: matchcake_opt.modules.FermionicLM, init_args: {n_extra_modes: 2, n_layers: 4}}  # or yours
     optimizer: {class_path: torch.optim.AdamW, init_args: {lr: 1.0e-3, weight_decay: 0.0}}
     lr_scheduler:
       class_path: matchcake_opt.optim.WarmupWarmdownLR
@@ -173,12 +178,12 @@ trainer: {max_steps: 5000, val_check_interval: 2000, check_val_every_n_epoch: nu
 
 **Data and tokenizer.** Text comes from `matchcake_opt.datasets.text.TextDataset`, a thin wrapper around
 `datasets.load_dataset`: `path` is a Hub dataset id or a builder (`parquet`, `json`, `text`) with local `data_files`,
-so any dataset is selected in the config. Tokenizers are Hugging Face tokenizers (`HFTokenizer`, any Hub id or
-`tokenizer.json`). No special token is fixed in the code: the BOS token (`bos_token`) and the chat markers
-(`chat_template`, a `ChatTemplate`, needed for SFT and chat evaluation) are given in the config and added to the
-vocabulary when missing.
+so any dataset is selected in the config. The tokenizer (`JsonTokenizer`) is read from a `tokenizer.json` file of
+the Hugging Face `tokenizers` library (e.g. one you trained), used as is: nothing is added to it. No special token
+is fixed in the code: the BOS token (`bos_token`) and the 8 chat markers (`chat_template`, a `ChatTemplate`, needed
+for SFT and chat evaluation) are named in the config and must be special tokens of the file.
 
-**Example configs** in [`runs/`](runs): `pretrain_example.yaml` (ClimbMix shards streamed from the Hub, GPT-2 tokenizer),
+**Example configs** in [`runs/`](runs): `pretrain_example.yaml` (ClimbMix shards streamed from the Hub, tokenizer of `runs/data/tokenizer.json`),
 `sft_example.yaml` (nanochat's SmolTalk + MMLU + GSM8K mixture, chat evaluation every 200 steps) and
 `chat_eval_example.yaml` (all `chat-eval` options); the datasets are downloaded on first use. `smoke_cpu.yaml` and
 `sft_smoke_cpu.yaml` are tiny CPU runs (a few seconds, `FermionicLM`) on the local text in `runs/data/`. The configs

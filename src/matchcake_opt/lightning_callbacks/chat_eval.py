@@ -48,8 +48,6 @@ class ChatEvalCallback(lightning.Callback):
     :param batch_size: Problems per forward pass for categorical tasks.
     :param num_samples: Completions per problem for generative tasks.
     :param max_new_tokens: Maximum generated tokens per completion.
-    :param temperature: Sampling temperature (``0``: greedy).
-    :param top_k: Top-k sampling.
     :param seed: Base sampling seed.
     :param seq_len: Prompts are left-truncated to this many tokens (``None``: the datamodule's ``seq_len``;
         ``<= 0``: no truncation).
@@ -69,8 +67,6 @@ class ChatEvalCallback(lightning.Callback):
         batch_size: int = 8,
         num_samples: int = 1,
         max_new_tokens: int = 512,
-        temperature: float = 0.0,
-        top_k: Optional[int] = 50,
         seed: Optional[int] = 42,
         seq_len: Optional[int] = None,
         use_tools: bool = True,
@@ -89,8 +85,6 @@ class ChatEvalCallback(lightning.Callback):
         self.batch_size = batch_size
         self.num_samples = num_samples
         self.max_new_tokens = max_new_tokens
-        self.temperature = temperature
-        self.top_k = top_k
         self.seed = seed
         self.seq_len = seq_len
         self.use_tools = use_tools
@@ -141,8 +135,6 @@ class ChatEvalCallback(lightning.Callback):
             batch_size=self.batch_size,
             num_samples=self.num_samples,
             max_new_tokens=self.max_new_tokens,
-            temperature=self.temperature,
-            top_k=self.top_k,
             seed=self.seed,
             max_problems=self.max_categorical_problems,
             # None means "all" here, while run_chat_eval's None means "same as max_problems"

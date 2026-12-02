@@ -41,9 +41,8 @@ class SamplingCallback(lightning.Callback):
         ``0`` disables periodic sampling.
     :param prompts: Prompts to complete (default: nanochat's base-training prompts).
     :param max_new_tokens: Tokens generated per prompt (nanochat: 16).
-    :param temperature: Sampling temperature, ``0`` for greedy decoding (nanochat's default).
-    :param top_k: Sample among the ``top_k`` most likely tokens only.
-    :param seed: Seed of the private sampling generator (samples are reproducible for a given model).
+    :param seed: Seed of the sampling (the next tokens are drawn from the model's distribution; samples are
+        reproducible for a given model).
     :param max_context: Crop the context to the last ``max_context`` tokens (for backbones with a maximum length).
     :param stop_at_bos: Stop a sample when it generates the BOS token (a new document).
     :param on_train_end: Also sample once at the end of training.
@@ -57,8 +56,6 @@ class SamplingCallback(lightning.Callback):
         every_n_steps: int = 1000,
         prompts: Optional[Sequence[str]] = None,
         max_new_tokens: int = 16,
-        temperature: float = 0.0,
-        top_k: Optional[int] = None,
         seed: Optional[int] = 42,
         max_context: Optional[int] = None,
         stop_at_bos: bool = True,
@@ -75,8 +72,6 @@ class SamplingCallback(lightning.Callback):
         self.every_n_steps = every_n_steps
         self.prompts: List[str] = list(DEFAULT_PROMPTS if prompts is None else prompts)
         self.max_new_tokens = max_new_tokens
-        self.temperature = temperature
-        self.top_k = top_k
         self.seed = seed
         self.max_context = max_context
         self.stop_at_bos = stop_at_bos
@@ -131,8 +126,6 @@ class SamplingCallback(lightning.Callback):
             out = generate(
                 ids,
                 max_new_tokens=self.max_new_tokens,
-                temperature=self.temperature,
-                top_k=self.top_k,
                 seed=self.seed,
                 stop_token_ids=stop,
                 max_context=self.max_context,

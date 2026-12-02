@@ -3,7 +3,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Union
 
-from tokenizers import AddedToken, Tokenizer, decoders
+from tokenizers import Tokenizer, decoders
 
 from .base_tokenizer import BaseTokenizer
 from .chat_template import ChatTemplate
@@ -27,61 +27,56 @@ def _byte_level_alphabet_to_byte() -> Dict[str, int]:
     return {chr(c): b for b, c in zip(byte_values, chars)}
 
 
-class HFTokenizer(BaseTokenizer):
+class JsonTokenizer(BaseTokenizer):
     """
-    Tokenizer backed by a Hugging Face `tokenizers <https://github.com/huggingface/tokenizers>`_ tokenizer.
+    Tokenizer read from a ``tokenizer.json`` file of the Hugging Face `tokenizers
+    <https://github.com/huggingface/tokenizers>`_ library (the format a trained ``tokenizers.Tokenizer`` saves).
 
-    Loads a ``tokenizer.json`` from a local file or directory, or from the Hugging Face Hub by repository id.
-    The BOS token and the markers of the chat template are added after the original vocabulary when missing.
+    The file is used as is: no token is added, so ``vocab_size`` is the file's. The BOS token and every marker of
+    the chat template must therefore already be **special** tokens of the file; a missing one is an error.
 
     Example config::
 
         tokenizer:
-          class_path: matchcake_opt.tokenizers.HFTokenizer
+          class_path: matchcake_opt.tokenizers.JsonTokenizer
           init_args:
-            name_or_path: openai-community/gpt2
+            path: data/tokenizer.json
             bos_token: "<|bos|>"
             chat_template: {user_start: ..., ...}   # see ChatTemplate
     """
 
-    TOKENIZER_NAME = "HFTokenizer"
+    TOKENIZER_NAME = "JsonTokenizer"
 
     def __init__(
         self,
-        name_or_path: Optional[Union[str, Path]] = None,
+        path: Union[str, Path],
         *,
         bos_token: str,
-        tokenizer: Optional[Tokenizer] = None,
-        revision: str = "main",
         chat_template: Optional[ChatTemplate] = None,
     ):
         """
-        :param name_or_path: Path to a ``tokenizer.json`` file, to a directory containing one, or a Hub repository
-            id. Ignored when ``tokenizer`` is given.
-        :param tokenizer: A ready ``tokenizers.Tokenizer``. It is modified in place (special tokens are added).
-        :param revision: Hub revision, when loading from the Hub.
-        :param bos_token: Special token that starts every document (e.g. a dedicated ``<|bos|>``, or a tokenizer's
-            own document delimiter such as GPT-2's ``<|endoftext|>``). Added to the
-            vocabulary if the tokenizer does not have it.
-        :param chat_template: Markers of the conversation turns, needed for SFT and chat evaluation.
+        :param path: Path to a ``tokenizer.json`` file, or to a directory containing one.
+        :param bos_token: Special token of the file that starts every document (e.g. ``<|bos|>``).
+        :param chat_template: Markers of the conversation turns (special tokens of the file), needed for SFT and
+            chat evaluation.
+        :raises FileNotFoundError: when there is no ``tokenizer.json`` at ``path``.
+        :raises ValueError: when the BOS token or a chat marker is not a special token of the file.
         """
         super().__init__(chat_template=chat_template)
-        if tokenizer is None:
-            if name_or_path is None:
-                raise ValueError("Either `name_or_path` or `tokenizer` must be given.")
-            tokenizer = self._load(name_or_path, revision)
-        self.tokenizer = tokenizer
+        self.path = self._resolve(path)
+        self.tokenizer = Tokenizer.from_file(str(self.path))
         # text passed to `encode_ordinary` must never be parsed as special tokens
         self.tokenizer.encode_special_tokens = True
 
         self._bos_token = bos_token
-        existing = self._read_special_tokens()
-        chat_tokens = self.chat_template.special_tokens if self.chat_template is not None else ()
-        missing = [t for t in dict.fromkeys([bos_token, *chat_tokens]) if t not in existing]
-        if missing:
-            self.tokenizer.add_special_tokens([AddedToken(t, special=True, normalized=False) for t in missing])
-
         self._special_tokens = self._read_special_tokens()
+        chat_tokens = self.chat_template.special_tokens if self.chat_template is not None else ()
+        missing = [t for t in dict.fromkeys([bos_token, *chat_tokens]) if t not in self._special_tokens]
+        if missing:
+            raise ValueError(
+                f"{self.path} has no special token {missing}: the BOS token and the chat markers must be special "
+                "tokens of the tokenizer file (they are not added, so that vocab_size stays the file's)."
+            )
         self._vocab_size = max(self.tokenizer.get_vocab(with_added_tokens=True).values()) + 1
         self._byte_level = isinstance(self.tokenizer.decoder, decoders.ByteLevel)
 
@@ -92,13 +87,13 @@ class HFTokenizer(BaseTokenizer):
         self.tokenizer.encode_special_tokens = True
 
     @staticmethod
-    def _load(name_or_path: Union[str, Path], revision: str) -> Tokenizer:
-        path = Path(name_or_path).expanduser()
-        if path.is_dir():
-            path = path / "tokenizer.json"
-        if path.is_file():
-            return Tokenizer.from_file(str(path))
-        return Tokenizer.from_pretrained(str(name_or_path), revision=revision)
+    def _resolve(path: Union[str, Path]) -> Path:
+        resolved = Path(path).expanduser()
+        if resolved.is_dir():
+            resolved = resolved / "tokenizer.json"
+        if not resolved.is_file():
+            raise FileNotFoundError(f"No tokenizer.json at {path}.")
+        return resolved
 
     def _read_special_tokens(self) -> Dict[str, int]:
         return {

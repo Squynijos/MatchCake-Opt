@@ -13,12 +13,12 @@
 seed_everything: 42
 
 tokenizer:
-  class_path: matchcake_opt.tokenizers.HFTokenizer
+  class_path: matchcake_opt.tokenizers.JsonTokenizer
   init_args:
-    name_or_path: openai-community/gpt2      # any Hub id or local tokenizer.json
-    bos_token: "<|bos|>"                     # starts every document (a dedicated token, added to the vocabulary)
-    # Markers of the conversation turns (added to the vocabulary when missing). Keep the same tokenizer block in
-    # the pretraining and the SFT configs: the vocabulary, hence the model, must be the same.
+    path: runs/data/tokenizer.json           # a tokenizer.json of the Hugging Face `tokenizers` library
+    bos_token: "<|bos|>"                     # starts every document (a special token of the file)
+    # Markers of the conversation turns: special tokens of the file (nothing is added). Keep the same tokenizer
+    # block in the pretraining and the SFT configs: the vocabulary, hence the model, must be the same.
     chat_template:
       user_start: "<|user_start|>"
       user_end: "<|user_end|>"
@@ -48,7 +48,7 @@ model:
   init_args:
     backbone:
       class_path: matchcake_opt.modules.FermionicLM   # same block as runs/smoke_cpu.yaml
-      init_args: {n_modes: 8, n_layers: 2}
+      init_args: {n_extra_modes: 1, n_layers: 2}
     init_from: null                  # path of the pretraining checkpoint, given on the command line
     optimizer:
       class_path: torch.optim.AdamW

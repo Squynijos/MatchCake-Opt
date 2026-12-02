@@ -130,26 +130,42 @@ class TestConstruction:
 
 
 class TestLoss:
-    def test_forward_shape(self, model, batch):
-        assert model(batch[0]).shape == (4, 8, VOCAB_SIZE)
+    def test_forward_modes(self, model, batch):
+        inputs, targets = batch
+        assert model(inputs, targets.clamp(min=0)).shape == (4, 8)  # log-probabilities of the targets
+        assert model(inputs).shape == (4,)  # one sampled next token per row
+        model.train()
+        assert model(inputs).shape == (4,)  # the mode depends on `targets`, not on train() / eval()
 
-    def test_loss_matches_cross_entropy(self, model, batch):
+    def test_loss_is_mean_negative_log_likelihood(self, model, batch):
         inputs, targets = batch
         loss, token_losses, num_valid = model.compute_loss(inputs, targets)
-        expected = F.cross_entropy(model(inputs).reshape(-1, VOCAB_SIZE), targets.reshape(-1), ignore_index=-1)
+        logits = model.backbone.logits(inputs)
+        expected = F.cross_entropy(logits.reshape(-1, VOCAB_SIZE), targets.reshape(-1), ignore_index=-1)
         assert loss.item() == pytest.approx(expected.item(), rel=1e-6)
         assert token_losses.shape == targets.shape
         assert torch.all(token_losses[0, :3] == 0)
         assert num_valid.item() == targets.numel() - 3
 
+    def test_ignored_targets_are_never_given_to_the_backbone(self, model, batch):
+        inputs, targets = batch
+        seen = []
+        forward = model.backbone.forward
+        model.backbone.forward = lambda idx, tgt=None: seen.append(tgt) or forward(idx, tgt)
+        model.compute_loss(inputs, targets)
+        assert int(seen[0].min()) >= 0
+
     def test_all_ignored_targets_give_zero_loss(self, model, batch):
         loss, _, num_valid = model.compute_loss(batch[0], torch.full_like(batch[1], -1))
         assert loss.item() == 0.0 and num_valid.item() == 0
 
-    def test_wrong_logits_shape_raises(self, batch):
-        model = LanguageModel(torch.nn.Linear(8, 8))
-        with pytest.raises(ValueError):
-            model.compute_loss(batch[0].float(), batch[1])
+    def test_wrong_log_prob_shape_raises(self, batch):
+        class Logits(torch.nn.Module):
+            def forward(self, idx, targets=None):
+                return torch.zeros(*idx.shape, VOCAB_SIZE)  # logits instead of log-probabilities
+
+        with pytest.raises(ValueError, match="log-probabilities"):
+            LanguageModel(Logits()).compute_loss(*batch)
 
     def test_split_batch_from_single_tensor(self):
         tokens = torch.arange(10).view(2, 5)
@@ -259,24 +275,43 @@ class TestThroughput:
         assert model._last_train_batch_end is None
 
 
+class ScriptedNext(torch.nn.Module):
+    """Deterministic sampler: the next token is (last token + 1) % VOCAB_SIZE."""
+
+    def __init__(self):
+        super().__init__()
+        self.dummy = torch.nn.Parameter(torch.zeros(()))
+        self.lengths = []
+
+    def forward(self, idx, targets=None):
+        self.lengths.append(idx.size(1))
+        return (idx[:, -1] + 1) % VOCAB_SIZE
+
+
 class TestGeneration:
-    def test_greedy_matches_manual_argmax(self, model):
+    def test_tokens_are_sampled_by_the_backbone(self, model):
         prompt = [1, 2, 3]
-        out = model.generate(prompt, max_new_tokens=4, temperature=0.0)
+        out = model.generate(prompt, max_new_tokens=4, seed=5)
+        torch.manual_seed(5)
         ids = torch.tensor([prompt])
+        model.eval()
         for _ in range(4):
-            next_id = model(ids)[:, -1].argmax(-1, keepdim=True)
-            ids = torch.cat([ids, next_id], dim=1)
+            ids = torch.cat([ids, model(ids).unsqueeze(1)], dim=1)
         assert torch.equal(out, ids)
 
     def test_batched_tensor_prompt(self, model):
-        out = model.generate(torch.tensor([[1, 2], [3, 4]]), max_new_tokens=3, top_k=5, seed=0)
+        out = model.generate(torch.tensor([[1, 2], [3, 4]]), max_new_tokens=3, seed=0)
         assert out.shape == (2, 5) and torch.equal(out[:, :2], torch.tensor([[1, 2], [3, 4]]))
 
-    def test_seed_makes_sampling_reproducible(self, model):
+    def test_seed_makes_sampling_reproducible_and_restores_the_rng(self, model):
+        torch.manual_seed(123)
+        before = torch.rand(1)
+        torch.manual_seed(123)
         first = model.generate([1, 2], max_new_tokens=8, seed=7)
+        after = torch.rand(1)
         second = model.generate([1, 2], max_new_tokens=8, seed=7)
         assert torch.equal(first, second)
+        assert torch.equal(before, after), "the global random state is restored"
 
     def test_restores_training_mode(self, model):
         model.train()
@@ -286,21 +321,23 @@ class TestGeneration:
     def test_zero_new_tokens(self, model):
         assert model.generate([1, 2], max_new_tokens=0).tolist() == [[1, 2]]
 
-    def test_stop_tokens(self, model):
-        greedy = model.generate([[1, 2], [5, 6]], max_new_tokens=6, temperature=0.0)
-        stop = int(greedy[0, 3])  # second generated token of row 0
-        out = model.generate([[1, 2], [5, 6]], max_new_tokens=6, temperature=0.0, stop_token_ids=[stop])
-        row0 = out[0, 2:].tolist()
-        first_stop = row0.index(stop)
-        assert first_stop <= 1
-        assert all(token == stop for token in row0[first_stop:])  # padded with the stop token
-        # The unfinished row keeps its greedy continuation.
-        assert out[1].tolist() == greedy[1, : out.size(1)].tolist()
+    def test_stop_tokens(self):
+        model = LanguageModel(ScriptedNext())
+        out = model.generate([[1, 2], [5, 6]], max_new_tokens=6, stop_token_ids=[4])
+        assert out[0].tolist() == [1, 2, 3, 4, 4, 4, 4, 4]  # stopped at 4, then padded with it
+        assert out[1].tolist() == [5, 6, 7, 8, 9, 10, 11, 12]
 
-    def test_stops_early_when_all_rows_finished(self, model):
-        greedy = model.generate([1, 2], max_new_tokens=6, temperature=0.0)
-        out = model.generate([1, 2], max_new_tokens=6, temperature=0.0, stop_token_ids=[int(greedy[0, 2])])
-        assert out.tolist() == greedy[:, :3].tolist()
+    def test_stops_early_when_all_rows_finished(self):
+        model = LanguageModel(ScriptedNext())
+        assert model.generate([1, 2], max_new_tokens=6, stop_token_ids=[4]).tolist() == [[1, 2, 3, 4]]
+
+    def test_backbone_must_return_one_token_per_row(self, batch):
+        class Logits(torch.nn.Module):
+            def forward(self, idx, targets=None):
+                return torch.zeros(*idx.shape, VOCAB_SIZE)
+
+        with pytest.raises(ValueError, match="one sampled token per row"):
+            LanguageModel(Logits()).generate([1, 2], max_new_tokens=1)
 
     def test_generate_step_hook_matches_full_recompute(self):
         torch.manual_seed(0)
@@ -312,10 +349,10 @@ class TestGeneration:
         assert backbone.generate_step_calls == 5
         assert torch.equal(with_cache, without_cache)
 
-    def test_max_context_crops_input(self, model):
-        model.backbone.forward = MagicMock(side_effect=lambda idx: torch.zeros(idx.size(0), idx.size(1), VOCAB_SIZE))
-        model.generate(list(range(10)), max_new_tokens=2, temperature=0.0, max_context=4)
-        assert all(call.args[0].size(1) == 4 for call in model.backbone.forward.call_args_list)
+    def test_max_context_crops_input(self):
+        backbone = ScriptedNext()
+        LanguageModel(backbone).generate(list(range(10)), max_new_tokens=2, max_context=4)
+        assert backbone.lengths == [4, 4]
 
     @pytest.mark.parametrize(
         "kwargs",

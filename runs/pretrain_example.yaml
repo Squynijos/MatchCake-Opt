@@ -10,12 +10,12 @@
 seed_everything: 42
 
 tokenizer:
-  class_path: matchcake_opt.tokenizers.HFTokenizer
+  class_path: matchcake_opt.tokenizers.JsonTokenizer
   init_args:
-    name_or_path: openai-community/gpt2      # any Hub id or local tokenizer.json
-    bos_token: "<|bos|>"                     # starts every document (a dedicated token, added to the vocabulary)
-    # Markers of the conversation turns (added to the vocabulary when missing). Keep the same tokenizer block in
-    # the pretraining and the SFT configs: the vocabulary, hence the model, must be the same.
+    path: runs/data/tokenizer.json           # a tokenizer.json of the Hugging Face `tokenizers` library
+    bos_token: "<|bos|>"                     # starts every document (a special token of the file)
+    # Markers of the conversation turns: special tokens of the file (nothing is added). Keep the same tokenizer
+    # block in the pretraining and the SFT configs: the vocabulary, hence the model, must be the same.
     chat_template:
       user_start: "<|user_start|>"
       user_end: "<|user_end|>"
@@ -49,11 +49,13 @@ model:
   class_path: matchcake_opt.modules.LanguageModel
   init_args:
     backbone:
-      # The fermionic reference backbone (vocab_size is filled in from the tokenizer). Any module with
-      # forward(ids (B, T)) -> logits (B, T, V) and a `vocab_size` argument works, e.g. your own model:
+      # The fermionic reference backbone (vocab_size is filled in from the tokenizer and must be a power of two:
+      # log2(vocab_size) token modes + n_extra_modes). Any module following the backbone contract of LanguageModel
+      # (forward(ids, targets) -> log-probabilities, forward(ids) -> sampled next tokens) with a `vocab_size`
+      # argument works, e.g. your own model:
       #   class_path: my_project.models.MyFermionicLM      # importable from the directory the command runs in
       class_path: matchcake_opt.modules.FermionicLM
-      init_args: {n_modes: 16, n_layers: 4, readout: pairs}
+      init_args: {n_extra_modes: 2, n_layers: 4}
     optimizer:
       class_path: torch.optim.AdamW
       init_args: {lr: 1.0e-3, weight_decay: 0.0}

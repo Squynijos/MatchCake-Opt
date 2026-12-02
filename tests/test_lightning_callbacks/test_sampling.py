@@ -57,7 +57,7 @@ class TestSample:
         callback = SamplingCallback(prompts=["ab"], max_new_tokens=4, stop_at_bos=False)
         (sample,) = callback.sample(model, tokenizer)
         prompt_ids = tokenizer.encode("ab", prepend=tokenizer.bos_token_id)
-        out = model.generate(prompt_ids, max_new_tokens=4, temperature=0.0, seed=42)
+        out = model.generate(prompt_ids, max_new_tokens=4, seed=42)
         assert sample["completion"] == tokenizer.decode(out[0, len(prompt_ids) :].tolist())
 
     def test_stop_at_bos_truncates(self, tokenizer):

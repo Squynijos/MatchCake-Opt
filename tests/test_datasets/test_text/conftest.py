@@ -9,11 +9,11 @@ import pyarrow.parquet as pq
 import pytest
 
 from matchcake_opt.datasets.text import TextDataset
-from matchcake_opt.tokenizers import HFTokenizer
+from matchcake_opt.tokenizers import JsonTokenizer
 from tests.tiny_lm import ByteTokenizer
 
 
-def make_byte_tokenizer() -> HFTokenizer:
+def make_byte_tokenizer() -> JsonTokenizer:
     """One token per byte (ids 0-255), BOS = <|endoftext|> = 256: token counts are easy to predict."""
     return ByteTokenizer()
 
@@ -41,7 +41,7 @@ def write_jsonl(path: Path, documents: List[str]) -> Path:
 
 
 @pytest.fixture
-def byte_tokenizer() -> HFTokenizer:
+def byte_tokenizer() -> JsonTokenizer:
     return make_byte_tokenizer()
 
 

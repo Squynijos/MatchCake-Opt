@@ -19,11 +19,9 @@ from typing import (
 )
 
 import torch
-import torch.nn.functional as F
 from lightning.pytorch.core.mixins.hparams_mixin import _given_hyperparameters
 from torchmetrics import MetricCollection
 
-from ..generation.sampling import sample_next_token
 from ..metrics.bpb import BitsPerByte
 from ..tokenizers.base_tokenizer import BaseTokenizer
 from .base_model import BaseModel
@@ -49,18 +47,34 @@ class LanguageModel(BaseModel):
     """
     Next-token prediction around a user-provided ``backbone``.
 
-    The backbone is any ``torch.nn.Module`` mapping token ids ``(B, T)`` to logits ``(B, T, V)``. Everything else
-    lives here: the cross-entropy loss (targets equal to ``-1`` are ignored), the bits-per-byte metric, logging,
+    **Backbone contract.** The backbone is any ``torch.nn.Module`` whose ``forward`` has two modes, chosen by
+    whether ``targets`` is given (not by ``train()`` / ``eval()``):
+
+    - ``backbone(ids, targets) -> log_probs``: ``ids`` and ``targets`` are ``(B, T)`` token ids; the result is the
+      ``(B, T)`` log-probabilities ``log p(targets[b, t] | ids[b, :t + 1])`` (natural log). Only the probability of
+      the target token is needed, never the whole distribution over the vocabulary. The probabilities must be
+      normalized over the vocabulary (they sum to 1 over all token ids), otherwise the loss is meaningless.
+    - ``backbone(ids) -> next_ids``: one token sampled from the model's distribution after the **last** position of
+      every row, ``(B,)``. The randomness comes from torch's global random generator, which :meth:`generate`
+      seeds.
+
+    Everything else lives here: the loss ``-log p(target)`` averaged over the valid targets (targets equal to
+    ``-1`` are ignored; the backbone receives a valid id at those positions), the bits-per-byte metric, logging,
     optimizer and scheduler wiring, loading weights from a previous stage, and text generation.
 
     Optional backbone hooks, used only when the backbone defines them:
 
     - ``param_groups(**param_groups_kwargs) -> list[dict]``: optimizer parameter groups (e.g. a different learning
       rate or weight decay per group), given to the optimizer instead of ``backbone.parameters()``.
-    - ``generate_step(idx, cache) -> (logits, cache)``: incremental decoding. Called first with the whole prompt
-      ``(B, T)`` and ``cache=None``, then with the last sampled tokens ``(B, 1)`` and the returned cache. ``logits``
-      is ``(B, V)`` or ``(B, t, V)`` (the last position is used). Without it, :meth:`generate` recomputes the full
-      sequence for every new token.
+    - ``generate_step(idx, cache) -> (next_ids, cache)``: incremental decoding. Called first with the whole prompt
+      ``(B, T)`` and ``cache=None``, then with the last tokens ``(B, 1)`` and the returned cache; returns the sampled
+      next tokens ``(B,)``. Without it, :meth:`generate` calls ``backbone(ids)`` on the full sequence for every new
+      token.
+    - ``measure_last(targets=None)``: measures again the circuits of the **last** ``forward`` call without
+      rebuilding them (e.g. MatchCake's ``device.execute_output``): with ``targets`` ``(B, T)`` the same
+      log-probabilities as ``backbone(ids, targets)`` for the ``ids`` of that call, without ``targets`` a new sample
+      ``(B,)``. Used to score several candidate answers of the same prompt (categorical chat evaluation); without
+      it the backbone is called again for each candidate.
     - ``num_flops_per_token() -> float``: training FLOPs per token, used to log achieved TFLOP/s (and MFU when
       ``peak_flops`` is given).
 
@@ -71,7 +85,7 @@ class LanguageModel(BaseModel):
     tokens of the evaluation), ``val_bpb`` / ``test_bpb`` (when token bytes are known), ``train_tok_per_sec`` and,
     with the ``num_flops_per_token`` hook, ``train_tflops`` and ``train_mfu`` (percent of ``peak_flops``).
 
-    :param backbone: The model, ids ``(B, T)`` -> logits ``(B, T, V)``.
+    :param backbone: The model (see the backbone contract above).
     :param optimizer: Name of a ``torch.optim`` class (built with ``lr=learning_rate``, the ``BaseModel``
         convention) or a callable building the optimizer from the parameters (in a LightningCLI config, a
         ``class_path`` / ``init_args`` block such as ``torch.optim.AdamW``).
@@ -170,33 +184,33 @@ class LanguageModel(BaseModel):
             {"bpb": BitsPerByte(self._token_bytes_table, ignore_index=self.IGNORE_INDEX)}, prefix="train_"
         )
 
-    def forward(self, idx: torch.Tensor) -> torch.Tensor:  # type: ignore[override]
-        """Logits ``(B, T, V)`` of the backbone for token ids ``idx`` ``(B, T)``."""
-        return self.backbone(idx)
+    def forward(self, idx: torch.Tensor, targets: Optional[torch.Tensor] = None) -> torch.Tensor:  # type: ignore[override]
+        """The backbone: log-probabilities ``(B, T)`` of ``targets``, or sampled next tokens ``(B,)`` without them."""
+        return self.backbone(idx) if targets is None else self.backbone(idx, targets)
 
     def compute_loss(
         self, inputs: torch.Tensor, targets: torch.Tensor
     ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """
-        Cross-entropy of the next-token predictions.
+        Negative log-likelihood of the next tokens: ``-log p(target)`` from ``backbone(inputs, targets)``.
+
+        Positions whose target is :attr:`IGNORE_INDEX` (``-1``) do not count; the backbone receives token id ``0``
+        there (any valid id) and their loss is set to ``0``.
 
         :return: ``(loss, token_losses, num_valid)``: the mean loss over the valid targets (``0`` if there are
             none), the per-token losses ``(B, T)`` in nats (``0`` where the target is ignored) and the number of
             valid targets.
         """
-        logits = self(inputs)
-        if logits.ndim != 3 or logits.shape[:2] != targets.shape:
+        valid = targets != self.IGNORE_INDEX
+        safe_targets = torch.where(valid, targets, torch.zeros_like(targets))
+        log_probs = self(inputs, safe_targets)
+        if log_probs.shape != targets.shape:
             raise ValueError(
-                f"The backbone must return logits of shape (B, T, V) = {tuple(targets.shape)} + (V,), "
-                f"got {tuple(logits.shape)}."
+                "backbone(ids, targets) must return the log-probabilities of the targets, of shape (B, T) = "
+                f"{tuple(targets.shape)}, got {tuple(log_probs.shape)}."
             )
-        token_losses = F.cross_entropy(
-            logits.reshape(-1, logits.size(-1)).float(),
-            targets.reshape(-1),
-            ignore_index=self.IGNORE_INDEX,
-            reduction="none",
-        ).view_as(targets)
-        num_valid = (targets != self.IGNORE_INDEX).sum()
+        token_losses = torch.where(valid, -log_probs.float(), torch.zeros_like(log_probs, dtype=torch.float32))
+        num_valid = valid.sum()
         loss = token_losses.sum() / num_valid.clamp(min=1)
         return loss, token_losses, num_valid
 
@@ -355,8 +369,6 @@ class LanguageModel(BaseModel):
         self,
         prompt: TokenIds,
         max_new_tokens: int,
-        temperature: float = 1.0,
-        top_k: Optional[int] = None,
         seed: Optional[int] = None,
         stop_token_ids: Optional[Sequence[int]] = None,
         max_context: Optional[int] = None,
@@ -364,16 +376,17 @@ class LanguageModel(BaseModel):
         on_token: Optional[TokenHook] = None,
     ) -> torch.Tensor:
         """
-        Autoregressive sampling.
+        Autoregressive generation: every new token is **sampled** by the backbone (``backbone(ids)``), from the
+        model's own distribution. There is no temperature, top-k or greedy decoding: they would need the whole
+        distribution over the vocabulary, which the backbone does not compute.
 
-        Without the backbone's ``generate_step`` hook (or with ``use_cache=False``) every new token recomputes the
-        whole sequence (no KV cache), which is simple and works with any backbone.
+        Without the backbone's ``generate_step`` hook (or with ``use_cache=False``) every new token calls the
+        backbone on the whole sequence, which is simple and works with any backbone.
 
         :param prompt: Prompt ids: a list of ints, a list of equal-length lists, or a tensor ``(T,)`` / ``(B, T)``.
         :param max_new_tokens: Maximum number of tokens to generate.
-        :param temperature: Sampling temperature, ``0`` for greedy decoding.
-        :param top_k: Sample only among the ``top_k`` most likely tokens.
-        :param seed: Seed of a private random generator, for reproducible samples.
+        :param seed: Seed of torch's random generator during the generation (restored afterwards), for
+            reproducible samples.
         :param stop_token_ids: Generation stops once every row has produced one of these tokens (e.g.
             ``<|assistant_end|>`` or BOS). Rows that stopped earlier are padded with their stop token.
         :param max_context: If set, only the last ``max_context`` tokens are given to the backbone (for backbones
@@ -391,10 +404,6 @@ class LanguageModel(BaseModel):
         if max_context is not None and max_context <= 0:
             raise ValueError(f"max_context must be > 0, got {max_context}.")
         ids = self._prompt_to_tensor(prompt)
-        generator = None
-        if seed is not None:
-            generator = torch.Generator(device=ids.device)
-            generator.manual_seed(seed)
         stop_ids = None
         if stop_token_ids:
             stop_ids = torch.as_tensor(list(stop_token_ids), dtype=torch.long, device=ids.device)
@@ -404,36 +413,42 @@ class LanguageModel(BaseModel):
 
         was_training = self.training
         self.eval()
+        devices = [ids.device.index or 0] if ids.device.type == "cuda" else []
         try:
-            cache: Any = None
-            step_input = ids
-            for _ in range(max_new_tokens):
-                if step_hook is not None:
-                    logits, cache = step_hook(step_input, cache)
-                else:
-                    context = ids if max_context is None else ids[:, -max_context:]
-                    logits = self.backbone(context)
-                if logits.ndim == 3:
-                    logits = logits[:, -1, :]
-                next_ids = sample_next_token(logits, temperature=temperature, top_k=top_k, generator=generator)
-                next_ids = next_ids.to(ids.dtype)
-                active = ~finished
-                if on_token is not None:
-                    for row, queue in enumerate(forced):
-                        if queue:
-                            next_ids[row, 0] = queue.popleft()
-                if stop_ids is not None:
-                    next_ids = torch.where(finished[:, None], ids[:, -1:], next_ids)
-                    finished |= torch.isin(next_ids[:, 0], stop_ids)
-                if on_token is not None:
-                    for row in torch.nonzero(active).flatten().tolist():
-                        extra = on_token(row, int(next_ids[row, 0]))
-                        if extra:
-                            forced[row].extend(int(token) for token in extra)
-                ids = torch.cat([ids, next_ids], dim=1)
-                if bool(finished.all()):
-                    break
-                step_input = next_ids
+            with torch.random.fork_rng(devices=devices, enabled=seed is not None):
+                if seed is not None:
+                    torch.manual_seed(seed)
+                cache: Any = None
+                step_input = ids
+                for _ in range(max_new_tokens):
+                    if step_hook is not None:
+                        sampled, cache = step_hook(step_input, cache)
+                    else:
+                        context = ids if max_context is None else ids[:, -max_context:]
+                        sampled = self.backbone(context)
+                    if sampled.shape != (ids.size(0),):
+                        raise ValueError(
+                            f"backbone(ids) must return one sampled token per row, of shape ({ids.size(0)},), "
+                            f"got {tuple(sampled.shape)}."
+                        )
+                    next_ids = sampled.to(device=ids.device, dtype=ids.dtype).unsqueeze(1)
+                    active = ~finished
+                    if on_token is not None:
+                        for row, queue in enumerate(forced):
+                            if queue:
+                                next_ids[row, 0] = queue.popleft()
+                    if stop_ids is not None:
+                        next_ids = torch.where(finished[:, None], ids[:, -1:], next_ids)
+                        finished |= torch.isin(next_ids[:, 0], stop_ids)
+                    if on_token is not None:
+                        for row in torch.nonzero(active).flatten().tolist():
+                            extra = on_token(row, int(next_ids[row, 0]))
+                            if extra:
+                                forced[row].extend(int(token) for token in extra)
+                    ids = torch.cat([ids, next_ids], dim=1)
+                    if bool(finished.all()):
+                        break
+                    step_input = next_ids
         finally:
             self.train(was_training)
         return ids
