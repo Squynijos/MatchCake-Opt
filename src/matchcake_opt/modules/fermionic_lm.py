@@ -2,8 +2,9 @@
 Minimal fermionic language-model backbone built with MatchCake (reference example, optional).
 
 The pipeline (:class:`~matchcake_opt.modules.LanguageModel`) does not depend on this module: it is one backbone
-among others, plugged in through the standard contract (``forward(ids, targets)`` -> log-probabilities of the
-targets, ``forward(ids)`` -> sampled next tokens) and the optional ``generate_step`` / ``measure_last`` hooks.
+among others, plugged in through the standard contract (``forward(ids)`` -> sampled next tokens,
+``forward_train(ids, targets)`` -> log-probabilities of the targets) and the optional ``generate_step`` /
+``measure_last`` hooks.
 """
 
 import math
@@ -90,12 +91,12 @@ class FermionicLM(torch.nn.Module):
     Position ``t`` is the circuit ``S(x_1) ... S(x_t)`` applied to the vacuum: all the context processing happens
     in the fermionic circuit and position ``t`` only sees the tokens ``x_1 .. x_t`` (causal by construction).
 
-    - ``forward(ids, targets)``: ``log P(targets[b, t] | ids[b, :t+1])`` for every position, one Pfaffian each
-      (:func:`paired_state_probabilities`).
     - ``forward(ids)``: measures the circuit of the last position to draw a token, bit after bit (chain rule of the
       marginal probabilities), with torch's random generator.
-    - ``measure_last(targets=None)``: the same two measurements on the circuits of the last ``forward`` call,
-      without rebuilding them (used to score several candidate answers of one prompt).
+    - ``forward_train(ids, targets)``: ``log P(targets[b, t] | ids[b, :t+1])`` for every position, one Pfaffian
+      each (:func:`paired_state_probabilities`).
+    - ``measure_last(targets)``: the same log-probabilities for other targets, on the circuits of the last
+      ``forward_train`` call, without rebuilding them (used to score several candidate answers of one prompt).
     - ``generate_step(idx, cache)``: incremental generation, the cache is the prefix SPTM.
 
     :param vocab_size: Size of the vocabulary (filled from the tokenizer by the run config); a power of two.
@@ -137,7 +138,7 @@ class FermionicLM(torch.nn.Module):
         self.mixing_generators = torch.nn.Parameter(init_std * torch.randn(n_layers, self._triu[0].size))
 
         self._last_shape: Optional[Tuple[int, int]] = None
-        """(B, T) of the circuits currently applied on the device (set by forward, read by measure_last)."""
+        """(B, T) of the circuits currently applied on the device (set by apply_circuits, read by measure_last)."""
 
     @property
     def wires(self):
@@ -231,36 +232,41 @@ class FermionicLM(torch.nn.Module):
 
     # ------------------------------------------------------------------ contract
 
-    def forward(self, idx: torch.Tensor, targets: Optional[torch.Tensor] = None) -> torch.Tensor:
-        """
-        With ``targets`` ``(B, T)``: ``log P(targets | prefix)`` for every position, ``(B, T)``.
-        Without: one token sampled after the last position of every row, ``(B,)``.
-        """
+    @staticmethod
+    def _check_ids(idx: torch.Tensor) -> None:
         if idx.ndim != 2:
             raise ValueError(f"idx must have shape (B, T), got {tuple(idx.shape)}.")
-        if targets is None:
-            self.apply_circuits(self.prefix_sptms(idx)[:, -1:])
-            return self.sample_tokens()[:, -1].to(idx.device)
+
+    def forward(self, idx: torch.Tensor) -> torch.Tensor:
+        """Generation: one token sampled after the last position of every row, ``(B,)``."""
+        self._check_ids(idx)
+        self.apply_circuits(self.prefix_sptms(idx)[:, -1:])
+        return self.sample_tokens()[:, -1].to(idx.device)
+
+    def forward_train(self, idx: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+        """Training / evaluation: ``log P(targets | prefix)`` for every position, ``(B, T)``."""
+        self._check_ids(idx)
         if targets.shape != idx.shape:
             raise ValueError(f"targets must have the shape of idx {tuple(idx.shape)}, got {tuple(targets.shape)}.")
         self.apply_circuits(self.prefix_sptms(idx))
+        return self._log_probabilities(targets)
+
+    def _log_probabilities(self, targets: torch.Tensor) -> torch.Tensor:
         return torch.log(self.token_probabilities(targets).clamp(min=1e-30)).float()
 
-    def measure_last(self, targets: Optional[torch.Tensor] = None) -> torch.Tensor:
+    def measure_last(self, targets: torch.Tensor) -> torch.Tensor:
         """
-        Optional ``LanguageModel`` hook: measure the circuits of the last ``forward`` call again, without rebuilding
-        them. With ``targets`` (the shape of that call's ``ids``): their log-probabilities; without: a token sampled
-        after the last position of every row.
+        Optional ``LanguageModel`` hook: the log-probabilities of other ``targets`` (the shape of that call's
+        ``ids``) on the circuits of the last ``forward_train`` call, measured again without rebuilding them.
         """
         if self._last_shape is None:
-            raise RuntimeError("measure_last needs a forward call first (it re-measures that call's circuits).")
-        if targets is None:
-            return self.sample_tokens()[:, -1]
+            raise RuntimeError("measure_last needs a forward_train call first (it re-measures that call's circuits).")
         if tuple(targets.shape) != self._last_shape:
             raise ValueError(
-                f"targets must have the shape {self._last_shape} of the last forward call, got {tuple(targets.shape)}."
+                f"targets must have the shape {self._last_shape} of the last forward_train call, "
+                f"got {tuple(targets.shape)}."
             )
-        return torch.log(self.token_probabilities(targets).clamp(min=1e-30)).float()
+        return self._log_probabilities(targets)
 
     def generate_step(self, idx: torch.Tensor, cache: Optional[torch.Tensor]) -> Tuple[torch.Tensor, torch.Tensor]:
         """

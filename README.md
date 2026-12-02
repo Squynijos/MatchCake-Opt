@@ -125,14 +125,13 @@ MatchCake-Opt can pretrain, fine-tune and evaluate a language model the way
 PyTorch Lightning and driven by one YAML file per run. The pipeline is model-agnostic: you bring the model
 (typically a fermionic one built with MatchCake); no classical GPT is shipped.
 
-**Model contract.** `matchcake_opt.modules.LanguageModel` wraps a *backbone*: any causal `torch.nn.Module` whose
-`forward` has two modes, chosen by whether `targets` is given:
-`forward(ids (B, T), targets (B, T)) -> log p(targets) (B, T)` (training, validation, multiple-choice evaluation:
-only the probability of the target token is computed, never the whole distribution) and
-`forward(ids (B, T)) -> next token (B,)` sampled from the model (generation). From the command line it must also
-accept a `vocab_size` constructor argument (filled in from the tokenizer). Optional hooks, used only if present:
-`generate_step(ids, cache) -> (next_ids, cache)` (incremental decoding), `measure_last(targets=None)` (measure the
-circuits of the last `forward` again, to score several answers of one prompt), `param_groups(**kwargs)` (optimizer
+**Model contract.** `matchcake_opt.modules.LanguageModel` wraps a *backbone*: any causal `torch.nn.Module` with
+two methods: `forward(ids (B, T)) -> next token (B,)` sampled from the model (generation) and
+`forward_train(ids (B, T), targets (B, T)) -> log p(targets) (B, T)` (training, validation, multiple-choice
+evaluation: only the probability of the target token is computed, never the whole distribution). From the command
+line it must also accept a `vocab_size` constructor argument (filled in from the tokenizer). Optional hooks, used only
+if present: `generate_step(ids, cache) -> (next_ids, cache)` (incremental decoding), `measure_last(targets)` (measure
+the circuits of the last `forward_train` again, to score several answers of one prompt), `param_groups(**kwargs)` (optimizer
 groups), `num_flops_per_token()` (throughput / MFU metrics). `matchcake_opt.modules.FermionicLM` is provided as a
 reference backbone: a recurrent matchgate circuit whose token is the measured bit string of its token modes (the
 vocabulary size must be a power of two).

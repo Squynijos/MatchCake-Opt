@@ -24,7 +24,7 @@ def make_model(n_extra_modes=1, n_layers=2, seed=0, vocab_size=VOCAB_SIZE):
 
 def all_token_log_probs(model, idx):
     """(B, T, V): log P(v) of every token v at every position, one forward call per v."""
-    return torch.stack([model(idx, torch.full_like(idx, v)) for v in range(model.vocab_size)], dim=-1)
+    return torch.stack([model.forward_train(idx, torch.full_like(idx, v)) for v in range(model.vocab_size)], dim=-1)
 
 
 class TestConstruction:
@@ -60,7 +60,7 @@ class TestConstruction:
 
 class TestProbabilities:
     def test_shape_and_finite(self, idx):
-        log_probs = make_model()(idx, idx)
+        log_probs = make_model().forward_train(idx, idx)
         assert log_probs.shape == idx.shape and log_probs.dtype == torch.float32
         assert torch.isfinite(log_probs).all() and (log_probs <= 1e-6).all()
 
@@ -87,15 +87,21 @@ class TestProbabilities:
         targets = torch.zeros_like(idx)
         changed = idx.clone()
         changed[:, 3:] = (changed[:, 3:] + 1) % VOCAB_SIZE
-        torch.testing.assert_close(model(idx, targets)[:, :3], model(changed, targets)[:, :3])
-        assert not torch.allclose(model(idx, targets)[:, 3:], model(changed, targets)[:, 3:])
+        torch.testing.assert_close(
+            model.forward_train(idx, targets)[:, :3], model.forward_train(changed, targets)[:, :3]
+        )
+        assert not torch.allclose(
+            model.forward_train(idx, targets)[:, 3:], model.forward_train(changed, targets)[:, 3:]
+        )
 
     def test_rejects_bad_shapes(self, idx):
         model = make_model()
         with pytest.raises(ValueError):
             model(idx[0])
         with pytest.raises(ValueError):
-            model(idx, idx[:, :2])
+            model.forward_train(idx[0], idx[0])
+        with pytest.raises(ValueError):
+            model.forward_train(idx, idx[:, :2])
 
 
 class TestSampling:
@@ -124,31 +130,19 @@ class TestSampling:
 class TestMeasureLast:
     def test_same_log_probs_without_rebuilding(self, idx):
         model = make_model()
-        model(idx, idx)
+        model.forward_train(idx, idx)
         calls = []
         model.prefix_sptms = lambda *a, **k: calls.append(1)  # measure_last must not rebuild the circuits
         other = torch.full_like(idx, 3)
-        expected = make_model()(idx, other)
+        expected = make_model().forward_train(idx, other)
         torch.testing.assert_close(model.measure_last(other), expected)
         assert calls == []
 
-    def test_sample_from_the_last_circuits(self):
-        model = make_model(vocab_size=4)
-        prompt = torch.tensor([[1, 2, 3]])
-        expected = all_token_log_probs(model, prompt)[0, -1].exp()
-        many = prompt.repeat(2000, 1)
-        model(many, many)  # builds the circuits of every position
-        torch.manual_seed(0)
-        sampled = model.measure_last()  # draws after the last position, from those circuits
-        assert sampled.shape == (2000,)
-        counts = torch.bincount(sampled, minlength=4).float() / 2000
-        torch.testing.assert_close(counts, expected.float(), atol=0.04, rtol=0)
-
     def test_errors(self, idx):
         with pytest.raises(RuntimeError):
-            make_model().measure_last()
+            make_model().measure_last(idx)
         model = make_model()
-        model(idx, idx)
+        model.forward_train(idx, idx)
         with pytest.raises(ValueError):
             model.measure_last(idx[:, :2])
 
@@ -156,7 +150,7 @@ class TestMeasureLast:
 class TestGradients:
     def test_all_parameters_get_gradients(self, idx):
         model = make_model()
-        (-model(idx, idx).sum()).backward()
+        (-model.forward_train(idx, idx).sum()).backward()
         for name, param in model.named_parameters():
             assert param.grad is not None and param.grad.abs().sum() > 0, name
 

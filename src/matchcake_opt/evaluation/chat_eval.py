@@ -2,9 +2,10 @@
 Chat evaluation: per-task accuracy of a chat model on nanochat's benchmarks.
 
 - **Categorical** tasks (ARC-Easy, ARC-Challenge, MMLU): for each answer letter of a question, the
-  log-probability of that letter right after the prompt (``model(ids, targets)`` with the letter as target of the
-  last prompt position); the answer is the most probable letter. The first letter calls the model, the others use
-  the backbone's ``measure_last`` hook when it has one (same circuits, measured again), else call it again.
+  log-probability of that letter right after the prompt (``model.forward_train(ids, targets)`` with the letter as
+  target of the last prompt position); the answer is the most probable letter. The first letter calls the model, the
+  others use the backbone's ``measure_last`` hook when it has one (same circuits, measured again), else call it
+  again.
 - **Generative** tasks (GSM8K, HumanEval): completions are sampled with
   :meth:`~matchcake_opt.modules.LanguageModel.generate` (no KV cache unless the backbone has ``generate_step``),
   with the calculator tool (:class:`~matchcake_opt.generation.tools.CalculatorTool`) executing the model's
@@ -301,8 +302,8 @@ def run_categorical_eval(
     Prompts of a batch are right-padded with BOS (the padded positions are after the answer position, so they do
     not influence it in a causal model). Candidate ``j`` of every question of the batch is scored at once: the
     target of the last prompt position is that letter (the other targets are BOS and not read). The first candidate
-    calls ``model(ids, targets)``; the next ones call the backbone's ``measure_last(targets)`` hook when it exists
-    (the circuits of that call measured again), else ``model(ids, targets)`` again.
+    calls ``model.forward_train(ids, targets)``; the next ones call the backbone's ``measure_last(targets)`` hook
+    when it exists (the circuits of that call measured again), else ``model.forward_train(ids, targets)`` again.
 
     :return: Local ``(num_passed, num_problems, num_truncated)``.
     """
@@ -339,7 +340,7 @@ def run_categorical_eval(
             if j > 0 and measure_last is not None:
                 log_probs = measure_last(targets)
             else:
-                log_probs = model(inputs, targets)
+                log_probs = model.forward_train(inputs, targets)  # type: ignore[operator]
             has_candidate = torch.tensor([j < len(c) for c in candidates], device=device)
             scores[:, j] = torch.where(has_candidate, log_probs[rows, answer_positions].float(), scores[:, j])
         for row, conversation in enumerate(conversations):
@@ -502,7 +503,7 @@ def run_chat_eval(
     """
     Evaluate a chat model on several tasks, one after the other (nanochat's ``chat_eval.py``).
 
-    :param model: A :class:`~matchcake_opt.modules.LanguageModel` (``model(ids, targets) -> log-probabilities``
+    :param model: A :class:`~matchcake_opt.modules.LanguageModel` (``model.forward_train(ids, targets) -> log-probabilities``
         and ``generate``).
     :param tokenizer: Its tokenizer (chat template).
     :param tasks: ``"ARC-Easy|GSM8K"``, a list of registered names, or a mapping ``name -> Task``.

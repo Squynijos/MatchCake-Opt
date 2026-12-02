@@ -47,16 +47,17 @@ class LanguageModel(BaseModel):
     """
     Next-token prediction around a user-provided ``backbone``.
 
-    **Backbone contract.** The backbone is any ``torch.nn.Module`` whose ``forward`` has two modes, chosen by
-    whether ``targets`` is given (not by ``train()`` / ``eval()``):
+    **Backbone contract.** The backbone is any ``torch.nn.Module`` with two methods (which one runs does not depend
+    on ``train()`` / ``eval()``):
 
-    - ``backbone(ids, targets) -> log_probs``: ``ids`` and ``targets`` are ``(B, T)`` token ids; the result is the
-      ``(B, T)`` log-probabilities ``log p(targets[b, t] | ids[b, :t + 1])`` (natural log). Only the probability of
-      the target token is needed, never the whole distribution over the vocabulary. The probabilities must be
-      normalized over the vocabulary (they sum to 1 over all token ids), otherwise the loss is meaningless.
-    - ``backbone(ids) -> next_ids``: one token sampled from the model's distribution after the **last** position of
-      every row, ``(B,)``. The randomness comes from torch's global random generator, which :meth:`generate`
-      seeds.
+    - ``forward(ids) -> next_ids`` (called as ``backbone(ids)``): one token sampled from the model's distribution
+      after the **last** position of every row, ``(B,)``. Used for generation. The randomness comes from torch's
+      global random generator, which :meth:`generate` seeds.
+    - ``forward_train(ids, targets) -> log_probs``: ``ids`` and ``targets`` are ``(B, T)`` token ids; the result is
+      the ``(B, T)`` log-probabilities ``log p(targets[b, t] | ids[b, :t + 1])`` (natural log). Used for training,
+      validation and multiple-choice evaluation. Only the probability of the target token is needed, never the
+      whole distribution over the vocabulary. The probabilities must be normalized over the vocabulary (they sum
+      to 1 over all token ids), otherwise the loss is meaningless.
 
     Everything else lives here: the loss ``-log p(target)`` averaged over the valid targets (targets equal to
     ``-1`` are ignored; the backbone receives a valid id at those positions), the bits-per-byte metric, logging,
@@ -70,11 +71,10 @@ class LanguageModel(BaseModel):
       ``(B, T)`` and ``cache=None``, then with the last tokens ``(B, 1)`` and the returned cache; returns the sampled
       next tokens ``(B,)``. Without it, :meth:`generate` calls ``backbone(ids)`` on the full sequence for every new
       token.
-    - ``measure_last(targets=None)``: measures again the circuits of the **last** ``forward`` call without
-      rebuilding them (e.g. MatchCake's ``device.execute_output``): with ``targets`` ``(B, T)`` the same
-      log-probabilities as ``backbone(ids, targets)`` for the ``ids`` of that call, without ``targets`` a new sample
-      ``(B,)``. Used to score several candidate answers of the same prompt (categorical chat evaluation); without
-      it the backbone is called again for each candidate.
+    - ``measure_last(targets)``: measures again the circuits of the **last** ``forward_train`` call without
+      rebuilding them (e.g. MatchCake's ``device.execute_output``): the same log-probabilities ``(B, T)`` as
+      ``forward_train(ids, targets)`` for the ``ids`` of that call. Used to score several candidate answers of the
+      same prompt (categorical chat evaluation); without it ``forward_train`` is called again for each candidate.
     - ``num_flops_per_token() -> float``: training FLOPs per token, used to log achieved TFLOP/s (and MFU when
       ``peak_flops`` is given).
 
@@ -184,15 +184,22 @@ class LanguageModel(BaseModel):
             {"bpb": BitsPerByte(self._token_bytes_table, ignore_index=self.IGNORE_INDEX)}, prefix="train_"
         )
 
-    def forward(self, idx: torch.Tensor, targets: Optional[torch.Tensor] = None) -> torch.Tensor:  # type: ignore[override]
-        """The backbone: log-probabilities ``(B, T)`` of ``targets``, or sampled next tokens ``(B,)`` without them."""
-        return self.backbone(idx) if targets is None else self.backbone(idx, targets)
+    def forward(self, idx: torch.Tensor) -> torch.Tensor:  # type: ignore[override]
+        """The backbone's ``forward``: one sampled next token per row, ``(B,)``."""
+        return self.backbone(idx)
+
+    def forward_train(self, idx: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+        """The backbone's ``forward_train``: log-probabilities ``(B, T)`` of ``targets``."""
+        forward_train = getattr(self.backbone, "forward_train", None)
+        if forward_train is None:
+            raise TypeError(f"The backbone {type(self.backbone).__name__} has no forward_train(ids, targets) method.")
+        return forward_train(idx, targets)
 
     def compute_loss(
         self, inputs: torch.Tensor, targets: torch.Tensor
     ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """
-        Negative log-likelihood of the next tokens: ``-log p(target)`` from ``backbone(inputs, targets)``.
+        Negative log-likelihood of the next tokens: ``-log p(target)`` from ``backbone.forward_train(inputs, targets)``.
 
         Positions whose target is :attr:`IGNORE_INDEX` (``-1``) do not count; the backbone receives token id ``0``
         there (any valid id) and their loss is set to ``0``.
@@ -203,10 +210,10 @@ class LanguageModel(BaseModel):
         """
         valid = targets != self.IGNORE_INDEX
         safe_targets = torch.where(valid, targets, torch.zeros_like(targets))
-        log_probs = self(inputs, safe_targets)
+        log_probs = self.forward_train(inputs, safe_targets)
         if log_probs.shape != targets.shape:
             raise ValueError(
-                "backbone(ids, targets) must return the log-probabilities of the targets, of shape (B, T) = "
+                "backbone.forward_train(ids, targets) must return the log-probabilities of the targets, of shape (B, T) = "
                 f"{tuple(targets.shape)}, got {tuple(log_probs.shape)}."
             )
         token_losses = torch.where(valid, -log_probs.float(), torch.zeros_like(log_probs, dtype=torch.float32))

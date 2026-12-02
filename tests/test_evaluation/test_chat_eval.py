@@ -124,7 +124,7 @@ class TestCategorical:
         results = {bs: run_categorical_eval(task, model, tokenizer, batch_size=bs) for bs in (1, 3, 8)}
         assert len(set(results.values())) == 1
 
-    def test_measure_last_hook_gives_the_same_answers_with_fewer_forward_calls(self, fake_hub, tokenizer):
+    def test_measure_last_hook_gives_the_same_answers_with_fewer_forward_train_calls(self, fake_hub, tokenizer):
         torch.manual_seed(0)
         with_hook = TinyLMWithHooks(vocab_size=tokenizer.vocab_size)
         without_hook = TinyLM(vocab_size=tokenizer.vocab_size)
@@ -133,7 +133,7 @@ class TestCategorical:
         num_batches = -(-len(task) // 4)
         result = run_categorical_eval(task, LanguageModel(backbone=with_hook), tokenizer, batch_size=4)
         assert result == run_categorical_eval(task, LanguageModel(backbone=without_hook), tokenizer, batch_size=4)
-        assert with_hook.forward_calls == num_batches  # one circuit build per batch ...
+        assert with_hook.forward_train_calls == num_batches  # one circuit build per batch ...
         assert with_hook.measure_last_calls == 3 * num_batches  # ... then the 3 other letters are measured again
 
     def test_left_truncation_is_counted(self, fake_hub, tokenizer):

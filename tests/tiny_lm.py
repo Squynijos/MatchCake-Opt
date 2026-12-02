@@ -33,8 +33,8 @@ OUTPUT_START, OUTPUT_END = CHAT_TEMPLATE.output_start, CHAT_TEMPLATE.output_end
 class LogitsBackbone(torch.nn.Module):
     """
     Test-only adapter to the backbone contract of ``LanguageModel`` for classical models that compute logits
-    ``(B, T, V)`` (:meth:`logits`): ``forward(ids, targets)`` returns the log-probabilities of the targets,
-    ``forward(ids)`` samples the next token of every row from the softmax of the last position.
+    ``(B, T, V)`` (:meth:`logits`): ``forward(ids)`` samples the next token of every row from the softmax of the
+    last position, ``forward_train(ids, targets)`` returns the log-probabilities of the targets.
     """
 
     vocab_size: int
@@ -51,9 +51,11 @@ class LogitsBackbone(torch.nn.Module):
         last = logits[:, -1] if logits.ndim == 3 else logits
         return torch.multinomial(torch.softmax(last.float(), dim=-1), num_samples=1).squeeze(-1)
 
-    def forward(self, idx: torch.Tensor, targets: Optional[torch.Tensor] = None) -> torch.Tensor:
-        logits = self.logits(idx)
-        return self.sample_last(logits) if targets is None else self.target_log_probs(logits, targets)
+    def forward(self, idx: torch.Tensor) -> torch.Tensor:
+        return self.sample_last(self.logits(idx))
+
+    def forward_train(self, idx: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+        return self.target_log_probs(self.logits(idx), targets)
 
 
 class TinyLM(LogitsBackbone):
@@ -80,23 +82,21 @@ class TinyLMWithHooks(TinyLM):
     def __init__(self, vocab_size: int = 32, n_embd: int = 16):
         super().__init__(vocab_size, n_embd)
         self.generate_step_calls = 0
-        self.forward_calls = 0
+        self.forward_train_calls = 0
         self.measure_last_calls = 0
         self._last_logits: Optional[torch.Tensor] = None
 
-    def forward(self, idx: torch.Tensor, targets: Optional[torch.Tensor] = None) -> torch.Tensor:
-        self.forward_calls += 1
+    def forward_train(self, idx: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+        self.forward_train_calls += 1
         self._last_logits = self.logits(idx)
-        logits = self._last_logits
-        return self.sample_last(logits) if targets is None else self.target_log_probs(logits, targets)
+        return self.target_log_probs(self._last_logits, targets)
 
-    def measure_last(self, targets: Optional[torch.Tensor] = None) -> torch.Tensor:
-        """Re-uses the logits of the last forward call (stand-in for re-measuring the last circuits)."""
+    def measure_last(self, targets: torch.Tensor) -> torch.Tensor:
+        """Re-uses the logits of the last forward_train call (stand-in for re-measuring the last circuits)."""
         if self._last_logits is None:
-            raise RuntimeError("measure_last needs a forward call first.")
+            raise RuntimeError("measure_last needs a forward_train call first.")
         self.measure_last_calls += 1
-        logits = self._last_logits
-        return self.sample_last(logits) if targets is None else self.target_log_probs(logits, targets)
+        return self.target_log_probs(self._last_logits, targets)
 
     def param_groups(self, head_lr: float = 1e-2, other_lr: float = 1e-3) -> List[Dict[str, Any]]:
         head = list(self.head.parameters())
@@ -171,11 +171,13 @@ class ScriptedLM(torch.nn.Module):
             tokens.append(self.script[offset] if offset < len(self.script) else self.fallback)
         return tokens
 
-    def forward(self, idx: torch.Tensor, targets: Optional[torch.Tensor] = None) -> torch.Tensor:
+    def forward(self, idx: torch.Tensor) -> torch.Tensor:
+        self.calls += 1
+        return torch.tensor(self.scripted_tokens(idx), dtype=torch.long, device=idx.device)
+
+    def forward_train(self, idx: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
         self.calls += 1
         tokens = self.scripted_tokens(idx)
-        if targets is None:
-            return torch.tensor(tokens, dtype=torch.long, device=idx.device)
         batch, length = idx.shape
         logits = torch.zeros(batch, length, self.vocab_size, device=idx.device) + self.dummy
         if self.favorite is not None:

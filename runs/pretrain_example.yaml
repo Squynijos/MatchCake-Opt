@@ -51,7 +51,7 @@ model:
     backbone:
       # The fermionic reference backbone (vocab_size is filled in from the tokenizer and must be a power of two:
       # log2(vocab_size) token modes + n_extra_modes). Any module following the backbone contract of LanguageModel
-      # (forward(ids, targets) -> log-probabilities, forward(ids) -> sampled next tokens) with a `vocab_size`
+      # (forward(ids) -> sampled next tokens, forward_train(ids, targets) -> log-probabilities) with a `vocab_size`
       # argument works, e.g. your own model:
       #   class_path: my_project.models.MyFermionicLM      # importable from the directory the command runs in
       class_path: matchcake_opt.modules.FermionicLM

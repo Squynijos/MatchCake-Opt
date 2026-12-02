@@ -130,12 +130,12 @@ class TestConstruction:
 
 
 class TestLoss:
-    def test_forward_modes(self, model, batch):
+    def test_forward_and_forward_train(self, model, batch):
         inputs, targets = batch
-        assert model(inputs, targets.clamp(min=0)).shape == (4, 8)  # log-probabilities of the targets
+        assert model.forward_train(inputs, targets.clamp(min=0)).shape == (4, 8)  # log-probabilities of the targets
         assert model(inputs).shape == (4,)  # one sampled next token per row
         model.train()
-        assert model(inputs).shape == (4,)  # the mode depends on `targets`, not on train() / eval()
+        assert model(inputs).shape == (4,)  # forward samples in train() mode too
 
     def test_loss_is_mean_negative_log_likelihood(self, model, batch):
         inputs, targets = batch
@@ -150,8 +150,8 @@ class TestLoss:
     def test_ignored_targets_are_never_given_to_the_backbone(self, model, batch):
         inputs, targets = batch
         seen = []
-        forward = model.backbone.forward
-        model.backbone.forward = lambda idx, tgt=None: seen.append(tgt) or forward(idx, tgt)
+        forward_train = model.backbone.forward_train
+        model.backbone.forward_train = lambda idx, tgt: seen.append(tgt) or forward_train(idx, tgt)
         model.compute_loss(inputs, targets)
         assert int(seen[0].min()) >= 0
 
@@ -161,11 +161,15 @@ class TestLoss:
 
     def test_wrong_log_prob_shape_raises(self, batch):
         class Logits(torch.nn.Module):
-            def forward(self, idx, targets=None):
+            def forward_train(self, idx, targets):
                 return torch.zeros(*idx.shape, VOCAB_SIZE)  # logits instead of log-probabilities
 
         with pytest.raises(ValueError, match="log-probabilities"):
             LanguageModel(Logits()).compute_loss(*batch)
+
+    def test_backbone_without_forward_train_raises(self, batch):
+        with pytest.raises(TypeError, match="forward_train"):
+            LanguageModel(torch.nn.Linear(1, 1)).compute_loss(*batch)
 
     def test_split_batch_from_single_tensor(self):
         tokens = torch.arange(10).view(2, 5)
@@ -283,7 +287,7 @@ class ScriptedNext(torch.nn.Module):
         self.dummy = torch.nn.Parameter(torch.zeros(()))
         self.lengths = []
 
-    def forward(self, idx, targets=None):
+    def forward(self, idx):
         self.lengths.append(idx.size(1))
         return (idx[:, -1] + 1) % VOCAB_SIZE
 
@@ -333,7 +337,7 @@ class TestGeneration:
 
     def test_backbone_must_return_one_token_per_row(self, batch):
         class Logits(torch.nn.Module):
-            def forward(self, idx, targets=None):
+            def forward(self, idx):
                 return torch.zeros(*idx.shape, VOCAB_SIZE)
 
         with pytest.raises(ValueError, match="one sampled token per row"):
